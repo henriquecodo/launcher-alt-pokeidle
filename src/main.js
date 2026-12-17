@@ -16,8 +16,9 @@ const PARTITIONS = [1, 2, 3, 4].map((n) => `persist:conta${n}`); // uma sessão 
 // --- Economia de memória/CPU ---------------------------------------------
 // Modo "low-end" do Chromium: caches e buffers menores por processo.
 app.commandLine.appendSwitch('enable-low-end-device-mode');
-// Limita o heap do V8 por renderer (o jogo é leve; evita crescimento sem fim).
-app.commandLine.appendSwitch('js-flags', '--max-old-space-size=1024');
+// Limita o heap do V8 por renderer. Era 1 GB; o jogo cresceu (v1.5xx) e contas chegavam ao teto e
+// fechavam sozinhas ("o jogo travou"). 2 GB dá folga sem deixar uma conta crescer sem fim.
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=2048');
 // Sem recursos que o launcher não usa (BackForwardCache guardaria páginas antigas na memória).
 app.commandLine.appendSwitch('disable-features', [
   'CalculateNativeWinOcclusion', 'TranslateUI', 'MediaRouter', 'OptimizationHints', 'AutofillServerCommunication', 'BackForwardCache',
@@ -80,6 +81,84 @@ ipcMain.on('game:prefs', (e) => {
   };
 });
 
+// --- Diagnóstico ----------------------------------------------------------
+// Cada recarga, queda ou aviso importante vira uma linha em %APPDATA%\launcher-alt-pokeidle\diagnostico.log
+// (com o motivo e a memória do momento). Só no seu PC; serve para descobrir por que uma conta fechou.
+const diagFile = () => path.join(app.getPath('userData'), 'diagnostico.log');
+function diag(linha) {
+  try {
+    const f = diagFile();
+    try { if (fs.statSync(f).size > 1024 * 1024) fs.renameSync(f, f + '.old'); } catch {}
+    fs.appendFileSync(f, `${new Date().toISOString()}  ${String(linha).slice(0, 500).replace(/[\r\n]+/g, ' ')}\n`);
+  } catch {}
+}
+ipcMain.handle('diag:log', (_e, linha) => diag(linha));
+ipcMain.handle('diag:abrir', () => { diag('diagnóstico aberto pelo usuário'); shell.showItemInFolder(diagFile()); });
+
+// --- Dados do mercado e do sniper (arquivos próprios, fora da configuração) -----
+const DADOS = new Set(['mercado', 'sniper']);
+const dadosFile = (nome) => path.join(app.getPath('userData'), `${nome}.json`);
+ipcMain.handle('dados:ler', (_e, nome) => {
+  if (!DADOS.has(nome)) return null;
+  try { return JSON.parse(fs.readFileSync(dadosFile(nome), 'utf8')); } catch { return null; }
+});
+ipcMain.handle('dados:salvar', (_e, nome, dados) => {
+  if (!DADOS.has(nome) || !dados || typeof dados !== 'object') return false;
+  fs.writeFileSync(dadosFile(nome), JSON.stringify(dados));
+  return true;
+});
+
+// --- Relatório flutuante -----------------------------------------------------
+// Uma janelinha por cima de tudo com o resumo das contas. Recebe os números da interface (nunca
+// fala com o jogo) e lembra a posição e o tamanho em flutuante.json.
+let mainWin = null;
+let flutuante = null;
+let flutuanteMini = false;
+const flutFile = () => path.join(app.getPath('userData'), 'flutuante.json');
+const TAM_NORMAL = { w: 320, h: 300 };
+function abrirFlutuante() {
+  if (flutuante && !flutuante.isDestroyed()) { flutuante.close(); return false; }
+  let pos = {};
+  try { pos = JSON.parse(fs.readFileSync(flutFile(), 'utf8')); } catch {}
+  flutuanteMini = !!pos.mini;
+  flutuante = new BrowserWindow({
+    width: flutuanteMini ? TAM_NORMAL.w : pos.w || TAM_NORMAL.w, height: flutuanteMini ? 40 : pos.h || TAM_NORMAL.h, x: pos.x, y: pos.y,
+    frame: false, resizable: true, alwaysOnTop: true, skipTaskbar: true, minimizable: false, maximizable: false, fullscreenable: false,
+    minWidth: 220, minHeight: 40, backgroundColor: '#161618', title: 'Relatório', show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload', 'float-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false },
+  });
+  flutuante.setAlwaysOnTop(true, 'floating');
+  flutuante.loadFile(path.join(__dirname, 'renderer', 'flutuante.html'));
+  flutuante.once('ready-to-show', () => { flutuante.showInactive(); flutuante.webContents.send('modo', flutuanteMini); });
+  const guardar = () => {
+    if (!flutuante || flutuante.isDestroyed()) return;
+    const b = flutuante.getBounds();
+    const salvo = { x: b.x, y: b.y, mini: flutuanteMini, w: flutuanteMini ? pos.w || TAM_NORMAL.w : b.width, h: flutuanteMini ? pos.h || TAM_NORMAL.h : b.height };
+    pos = salvo;
+    try { fs.writeFileSync(flutFile(), JSON.stringify(salvo)); } catch {}
+  };
+  flutuante.on('moved', guardar);
+  flutuante.on('resized', guardar);
+  flutuante.on('close', guardar);
+  flutuante.on('closed', () => { flutuante = null; if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('flutuante', { aberto: false }); });
+  flutuante.alternarMini = () => {
+    flutuanteMini = !flutuanteMini;
+    const b = flutuante.getBounds();
+    flutuante.setBounds({ x: b.x, y: b.y, width: flutuanteMini ? b.width : pos.w || TAM_NORMAL.w, height: flutuanteMini ? 40 : pos.h || TAM_NORMAL.h });
+    flutuante.webContents.send('modo', flutuanteMini);
+    guardar();
+  };
+  return true;
+}
+ipcMain.handle('flutuante:alternar', () => abrirFlutuante());
+ipcMain.on('flutuante:dados', (_e, dados) => { if (flutuante && !flutuante.isDestroyed()) flutuante.webContents.send('dados', dados); });
+ipcMain.on('flutuante:acao', (e, acao) => {
+  if (!flutuante || e.sender !== flutuante.webContents) return;
+  if (acao === 'fechar') flutuante.close();
+  else if (acao === 'mini') flutuante.alternarMini();
+  else if (acao === 'launcher' && mainWin && !mainWin.isDestroyed()) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.show(); mainWin.focus(); }
+});
+
 // O motor do "Onde caçar?": a interface injeta este código na conta quando você pede um cálculo.
 let engineSource = null;
 ipcMain.handle('engine:source', () => (engineSource ??= fs.readFileSync(path.join(__dirname, 'game', 'hunt-engine.js'), 'utf8')));
@@ -117,7 +196,7 @@ function watchPower() {
   // "Ausente": tela bloqueada, launcher minimizado ou 5 min sem mexer no PC (usado pelo "Sem cena quando ausente").
   let last = null;
   setInterval(() => {
-    const win = BrowserWindow.getAllWindows()[0];
+    const win = mainWin;
     const state = powerMonitor.getSystemIdleState(300); // 'active' | 'idle' | 'locked' | 'unknown'
     const away = state === 'idle' || state === 'locked' || !!(win && win.isMinimized());
     if (away !== last) { last = away; sendPower({ type: 'away', away }); }
@@ -182,7 +261,7 @@ function hardenSession(ses, blockTrackers) {
 }
 
 function createWindow() {
-  const win = new BrowserWindow({
+  const win = (mainWin = new BrowserWindow({
     width: 1600,
     height: 960,
     minWidth: 900,
@@ -203,11 +282,13 @@ function createWindow() {
       backgroundThrottling: false,
       spellcheck: false,
     },
-  });
+  }));
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.on('closed', () => { if (flutuante && !flutuante.isDestroyed()) flutuante.close(); });
   win.on('page-title-updated', (e) => e.preventDefault());
   // Se a própria interface cair, recarrega a janela; as contas voltam com login e automações.
   win.webContents.on('render-process-gone', (_e, d) => {
+    diag(`interface caiu (${d.reason}, código ${d.exitCode}) — recarregando a janela`);
     if (d.reason !== 'clean-exit' && !win.isDestroyed()) setTimeout(() => win.reload(), 1000);
   });
 
@@ -218,7 +299,7 @@ function createWindow() {
 }
 
 app.on('second-instance', () => {
-  const w = BrowserWindow.getAllWindows()[0];
+  const w = mainWin;
   if (w) { if (w.isMinimized()) w.restore(); w.focus(); }
 });
 
@@ -245,6 +326,13 @@ app.on('web-contents-created', (_e, contents) => {
 
   if (contents.getType() === 'webview') {
     contents.setBackgroundThrottling(false);
+    // Queda do processo de uma conta: anota o motivo (falta de memória, travamento...) no diagnóstico.
+    contents.on('render-process-gone', (_e, d) => {
+      const conta = PARTITIONS.findIndex((p) => session.fromPartition(p) === contents.session) + 1;
+      let ram = '';
+      try { ram = ` · app usando ${Math.round(app.getAppMetrics().reduce((s, m) => s + m.memory.workingSetSize, 0) / 1024)} MB`; } catch {}
+      diag(`conta ${conta}: o jogo caiu (${d.reason}, código ${d.exitCode})${ram}`);
+    });
     // Travado no Pokeidle: a página principal nunca sai de pokeidle.io (login social etc. é bloqueado).
     const lock = (e, url) => { if (!isGameUrl(url)) e.preventDefault(); };
     contents.on('will-navigate', lock);
@@ -267,6 +355,7 @@ app.whenReady().then(async () => {
   fs.rm(path.join(app.getPath('userData'), 'extensions'), { recursive: true, force: true }, () => {});
   setKeepAwake(cfg.keepAwake === true); // desligado por padrão: o launcher não impede o PC de dormir
   watchPower();
+  diag(`launcher ${app.getVersion()} aberto · Electron ${process.versions.electron} · ${Math.round(require('os').totalmem() / 1073741824)} GB de RAM no PC`);
   createWindow();
   setInterval(clearCaches, 30 * 60 * 1000);
   setInterval(flushStorage, 60 * 1000);

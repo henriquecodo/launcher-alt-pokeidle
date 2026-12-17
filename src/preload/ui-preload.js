@@ -13,4 +13,14 @@ contextBridge.exposeInMainWorld('launcher', {
   keepAwake: (on) => ipcRenderer.invoke('power:keepAwake', on),
   // Avisos de energia: { type: 'resume' | 'unlock' | 'away', away? }
   onPower: (cb) => ipcRenderer.on('power', (_e, msg) => cb(msg)),
+  // Diagnóstico: uma linha no diagnostico.log; e abrir a pasta dele.
+  diag: (linha) => ipcRenderer.invoke('diag:log', linha),
+  diagAbrir: () => ipcRenderer.invoke('diag:abrir'),
+  // Dados do mercado e do sniper (arquivos próprios: só 'mercado' e 'sniper').
+  dadosLer: (nome) => ipcRenderer.invoke('dados:ler', nome),
+  dadosSalvar: (nome, dados) => ipcRenderer.invoke('dados:salvar', nome, dados),
+  // Relatório flutuante: abre/fecha, recebe os números e avisa quando é fechado.
+  flutuanteAlternar: () => ipcRenderer.invoke('flutuante:alternar'),
+  flutuanteDados: (d) => ipcRenderer.send('flutuante:dados', d),
+  onFlutuante: (cb) => ipcRenderer.on('flutuante', (_e, msg) => cb(msg)),
 });

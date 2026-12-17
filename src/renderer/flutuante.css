@@ -1,0 +1,27 @@
+:root { --bg: #161618; --surface: #1f1f22; --hair: rgba(255, 255, 255, .08); --txt: #f5f5f7; --txt-2: #a1a1a6; --txt-3: #6e6e73; --accent: #ffcc33; --green: #30d158; --orange: #ff9f0a; --violet: #bf5af2; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--txt); font: 12px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; user-select: none; border: 1px solid var(--hair); }
+#barra { height: 38px; flex: none; display: flex; align-items: center; gap: 7px; padding: 0 4px 0 10px; -webkit-app-region: drag; border-bottom: 1px solid var(--hair); }
+#barra b { font-size: 12.5px; }
+#resumo { color: var(--txt-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.espaco { flex: 1; }
+#barra button { -webkit-app-region: no-drag; width: 26px; height: 26px; border: 0; border-radius: 6px; background: none; color: var(--txt-2); cursor: pointer; font: inherit; }
+#barra button:hover { background: var(--surface); color: var(--txt); }
+.ponto { width: 8px; height: 8px; border-radius: 50%; background: var(--txt-3); flex: none; }
+.ponto.on { background: var(--green); box-shadow: 0 0 0 3px rgba(48, 209, 88, .18); }
+.ponto.alerta { background: var(--orange); }
+#contas { flex: 1; overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 5px; }
+.conta { background: var(--surface); border-radius: 8px; padding: 6px 8px; }
+.conta .l1 { display: flex; align-items: center; gap: 6px; }
+.conta .nome { font-weight: 650; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conta .tag { font-size: 10px; padding: 0 5px; border-radius: 5px; background: rgba(255, 255, 255, .08); color: var(--txt-2); }
+.conta .num { font-variant-numeric: tabular-nums; color: var(--txt-2); }
+.conta .num b { color: var(--txt); }
+.conta .l2, .conta .l3 { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 3px; color: var(--txt-2); font-variant-numeric: tabular-nums; }
+.conta .l2 b, .conta .l3 b { color: var(--txt); }
+.shiny b { color: var(--violet) !important; }
+.vazio { color: var(--txt-3); text-align: center; margin: 24px 0; }
+#rodape { flex: none; padding: 4px 10px 6px; color: var(--txt-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+body.mini #contas, body.mini #rodape, body.mini #titulo { display: none; }
+body.mini #barra { border-bottom: 0; }

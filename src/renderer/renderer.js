@@ -122,7 +122,7 @@ async function setEco(p, want, quiet, noReload) {
     return 'reload';
   })()`);
   if (!r || r === 'none') return false;
-  if (r === 'reload') reloadPanel(p);
+  if (r === 'reload') reloadPanel(p, 'mudar a cena com o botão fora da tela');
   if (p.state) p.state.eco = want;
   renderPanel(p);
   renderAllAutos();
@@ -185,6 +185,7 @@ function renderPanel(p) {
     b.classList.toggle('on', !!v);
   });
   $('.eco', el).classList.toggle('on', !!(s && s.eco));
+  $('.ultra', el).classList.toggle('on', !!(s && s.ultra));
   const mute = $('.mute', el);
   mute.classList.toggle('on', p.muted);
   setIcon($('.ic', mute), p.muted ? 'mute' : 'volume');
@@ -335,6 +336,15 @@ function buildPanel(i, delay = 0) {
     setEco(p, !p.state.eco);
   };
   $('.hunts', el).onclick = () => abrirOndeCacar(p);
+  // Modo ULTRA Economia do próprio jogo (cfg-ultra): o jogo inteiro vira uma caixa de texto — o mais leve
+  // que existe, a caça continua. Liga/desliga gravando a preferência do jogo e recarregando a conta.
+  $('.ultra', el).onclick = () => {
+    if (!(p.state && p.state.loggedIn)) return toast(`${acc.name}: entre na conta para mudar o modo`);
+    const ligar = !p.state.ultra;
+    p.wv.send('prefs', { 'cfg-ultra': ligar ? '1' : '0' });
+    toast(`${acc.name}: ${ligar ? 'Modo ULTRA Economia ligado' : 'Modo ULTRA desligado'} — recarregando`);
+    setTimeout(() => reloadPanel(p, ligar ? 'ligar o Modo ULTRA' : 'desligar o Modo ULTRA'), 300);
+  };
   $('.focus', el).onclick = () => {
     const on = !el.classList.contains('focused');
     $$('.card').forEach((x) => x.classList.remove('focused'));
@@ -348,7 +358,11 @@ function buildPanel(i, delay = 0) {
   renderPanel(p);
 }
 
-const reloadPanel = (p) => p.ready && p.wv.reload();
+function reloadPanel(p, motivo = 'manual') {
+  if (!p || !p.ready) return;
+  try { window.launcher.diag(`conta ${p.idx + 1} (${cfg.accounts[p.idx].name}): recarregada — ${motivo}${p.ramMb ? ` · ${Math.round(p.ramMb)} MB` : ''}`); } catch {}
+  p.wv.reload();
+}
 
 // Mudo = som do launcher cortado + som do jogo desligado (o jogo deixa de tocar e decodificar áudio).
 function setMuted(p, m) {
@@ -388,9 +402,11 @@ async function pollMemory() {
   try { m = await window.launcher.metrics(); } catch { return; }
   const limit = cfg.ramLimit || 0;
   $('#st-ram').textContent = fmtMb(m.total);
+  ramTotalMb = m.total;
   live().forEach((p) => {
     const mb = m.accounts[p.idx] || 0;
     const hot = !!(limit && mb > limit);
+    p.ramMb = mb;
     const r = $('.ram', p.el);
     r.textContent = mb ? fmtMb(mb) : '';
     r.classList.toggle('hot', hot);
@@ -398,7 +414,7 @@ async function pollMemory() {
     if (p.hotCount >= 2) { // reload mantém login e reaplica automações
       p.hotCount = 0;
       toast(`${cfg.accounts[p.idx].name} passou do limite de RAM — recarregando`);
-      reloadPanel(p);
+      reloadPanel(p, 'passou do limite de RAM');
     }
   });
 }
@@ -427,17 +443,17 @@ function healthCheck() {
       else if (now - p.pokedAt > POKE_WAIT_MS) {
         p.pokedAt = 0;
         toast(`${name}: conexão caiu — recarregando a conta`);
-        reloadPanel(p);
+        reloadPanel(p, 'conexão caiu e não voltou');
       }
       continue;
     }
     if ((s.idleMs ?? 0) < IDLE_MS) continue;
-    if (cfg.watchdog !== false && p.farming && now - p.lastXpChange > STALL_MS) {
+    if (cfg.watchdog !== false && !s.ultra && p.farming && now - p.lastXpChange > STALL_MS) {
       toast(`${name}: XP parado há 15 min — recarregando a conta`);
-      reloadPanel(p);
+      reloadPanel(p, 'XP parado há 15 min');
     } else if (cfg.autoRefreshH > 0 && now - p.loadedAt > cfg.autoRefreshH * 3600e3 + p.idx * 3 * 60e3) {
       toast(`${name}: atualização preventiva`);
-      reloadPanel(p);
+      reloadPanel(p, 'atualização preventiva');
     }
   }
 }
@@ -462,6 +478,7 @@ async function setAway(on) {
   away = on;
   if (cfg.awayEco === false) return;
   for (const p of online()) {
+    if (p.state.ultra) continue;
     if (on && !p.state.eco) {
       if (await setEco(p, true, true, true)) p.awayEco = true;
     } else if (!on && p.awayEco) {
@@ -535,7 +552,7 @@ function bindToolbar() {
     renderTotals();
     toast('Sessão zerada');
   };
-  $('#btn-reload-all').onclick = () => { live().forEach(reloadPanel); toast('Atualizando todas as contas'); };
+  $('#btn-reload-all').onclick = () => { live().forEach((p) => reloadPanel(p, 'Atualizar todas')); toast('Atualizando todas as contas'); };
   // "Onde caçar" da barra: abre na conta em foco ou na primeira conta online.
   $('#btn-guide').onclick = () => {
     const f = panels.find((p) => p && p.el.classList.contains('focused')) || online()[0];
@@ -601,4 +618,6 @@ function bindToolbar() {
   setTimeout(pollMemory, 6000);
   setInterval(healthCheck, 20000);
   window.launcher.onPower(onPower);
+  iniciarMercado();
+  $('#diag-abrir').onclick = (e) => { e.preventDefault(); window.launcher.diagAbrir(); };
 })();

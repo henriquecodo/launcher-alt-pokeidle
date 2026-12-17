@@ -16,7 +16,7 @@
  * e, sem medida, de um padrão. Por isso cada linha diz se o ritmo é "medido" ou "estimado".
  */
 (() => {
-  if ((window.__launcherHunt?.versao ?? 0) >= 5) return;
+  if ((window.__launcherHunt?.versao ?? 0) >= 6) return;
   const SYM = Symbol.for('launcher.jogo'); // o coletor do launcher (game-preload) guarda aqui o welcome + estado
 
   const REGRA = {
@@ -29,19 +29,27 @@
 
   // ---------- módulos e catálogo do jogo (sob demanda, solto da memória depois) ----------
   const imp = (p) => import(`${location.origin}/${p}`);
-  let modulos = null;
-  async function carregarModulos() {
-    if (modulos) return modulos;
-    const [outland, planilhas, baseOutland, evol, ajustes, especiais, orre, megas, cooldown, nota, mistico, recompensa, tipos, analyser, sazonal, degrau, teto, formas, tiersMod, taxa, sac, pedras] =
-      await Promise.all([
-        'shared/outland.mjs', 'shared/golpes-planilhas.mjs', 'shared/herdar-base-outland.mjs', 'shared/evolucoes-cruzadas.mjs',
-        'shared/ajustes-especie-espelho.mjs', 'shared/golpes-especiais.mjs', 'shared/herdar-golpes-orre.mjs', 'shared/megas.mjs',
-        'shared/cooldown-golpes.mjs', 'shared/nota-pokemon.mjs', 'shared/mistico.mjs', 'shared/recompensa-hunt.mjs',
-        'shared/tipo-efetividade.mjs', 'hunt-analyser.mjs', 'shared/dia-sazonal.mjs',
-        'shared/captura-degrau.mjs', 'shared/teto-captura.mjs', 'shared/formas.mjs',
-        'shared/outland-tiers.mjs', 'shared/taxa-mercado.mjs', 'shared/sacrificio.mjs', 'shared/pedras-evolucao.mjs',
-      ].map(imp));
-    modulos = { outland, planilhas, baseOutland, evol, ajustes, especiais, orre, megas, cooldown, nota, mistico, recompensa, tipos, analyser, sazonal, degrau, teto, formas, tiersMod, taxa, sac, pedras };
+  // O jogo muda os arquivos com frequência (na v1.555 saiu o herdar-golpes-orre.mjs): cada módulo é
+  // carregado sozinho, e só os ESSENCIAIS de cada função derrubam o cálculo — os outros são passos
+  // opcionais (um arquivo a menos vira um passo pulado, não o painel inteiro quebrado).
+  const MODULOS = {
+    outland: 'shared/outland.mjs', planilhas: 'shared/golpes-planilhas.mjs', baseOutland: 'shared/herdar-base-outland.mjs',
+    evol: 'shared/evolucoes-cruzadas.mjs', ajustes: 'shared/ajustes-especie-espelho.mjs', especiais: 'shared/golpes-especiais.mjs',
+    orre: 'shared/herdar-golpes-orre.mjs', megas: 'shared/megas.mjs', cooldown: 'shared/cooldown-golpes.mjs', nota: 'shared/nota-pokemon.mjs',
+    mistico: 'shared/mistico.mjs', recompensa: 'shared/recompensa-hunt.mjs', tipos: 'shared/tipo-efetividade.mjs', analyser: 'hunt-analyser.mjs',
+    sazonal: 'shared/dia-sazonal.mjs', degrau: 'shared/captura-degrau.mjs', teto: 'shared/teto-captura.mjs', formas: 'shared/formas.mjs',
+    tiersMod: 'shared/outland-tiers.mjs', taxa: 'shared/taxa-mercado.mjs', sac: 'shared/sacrificio.mjs', pedras: 'shared/pedras-evolucao.mjs',
+    venda: 'shared/sell-value.mjs',
+  };
+  const ESSENCIAIS_CALCULO = ['outland', 'cooldown', 'recompensa', 'tipos', 'analyser'];
+  const modulos = {};
+  const faltando = new Set();
+  async function carregarModulos(nomes = Object.keys(MODULOS), essenciais = ESSENCIAIS_CALCULO) {
+    await Promise.all(nomes.filter((n) => !(n in modulos)).map(async (n) => {
+      try { modulos[n] = await imp(MODULOS[n]); faltando.delete(n); } catch { faltando.add(n); }
+    }));
+    const sem = essenciais.filter((n) => !modulos[n]);
+    if (sem.length) throw new Error(`o jogo mudou e o launcher não achou ${sem.map((n) => MODULOS[n]).join(', ')} — atualize o launcher`);
     return modulos;
   }
 
@@ -66,21 +74,21 @@
       for (const k of Object.values(BASE)) if (typeof o[k] === 'number') c[k] = o[k];
       if (Array.isArray(o.attacks)) c.attacks = o.attacks.map((a) => ({ ...a }));
     }
-    m.planilhas.aplicarGolpesDasPlanilhas((id) => lista.filter((c) => c.pokeId === id));
-    m.baseOutland.herdarBaseOutland(lista);
-    m.evol.aplicarCadeiasTruncadas(lista);
-    m.evol.normalizarEvolveLevel600(lista);
-    m.ajustes.aplicarAjustesHuntLevel?.((id) => lista.find((c) => c.pokeId === id));
+    m.planilhas?.aplicarGolpesDasPlanilhas?.((id) => lista.filter((c) => c.pokeId === id));
+    m.baseOutland?.herdarBaseOutland?.(lista);
+    m.evol?.aplicarCadeiasTruncadas?.(lista);
+    m.evol?.normalizarEvolveLevel600?.(lista);
+    m.ajustes?.aplicarAjustesHuntLevel?.((id) => lista.find((c) => c.pokeId === id));
     const especies = new Map();
     for (const c of lista) {
       if (m.outland.isEspelhoFantasmaPokeId(c.pokeId)) continue;
-      m.especiais.injetarGolpesEspeciais(c);
+      m.especiais?.injetarGolpesEspeciais?.(c);
       especies.set(c.pokeId, c);
     }
-    m.orre.herdarGolpesOrre(lista);
-    for (const mega of m.megas.criarEspeciesMega(lista) ?? []) especies.set(mega.pokeId, mega);
+    m.orre?.herdarGolpesOrre?.(lista);
+    for (const mega of m.megas?.criarEspeciesMega?.(lista) ?? []) especies.set(mega.pokeId, mega);
     // Estágio evolutivo de cada espécie (o "Nível ao capturar" 20 · 40 · 100), que decide a chance de captura.
-    especies.estagios = m.teto.montarEstagiosEvolutivos(lista, (id) => especies.get(id));
+    especies.estagios = m.teto?.montarEstagiosEvolutivos?.(lista, (id) => especies.get(id)) ?? new Map();
     catalogo = especies;
     // ~20 MB de catálogo: solto 3 min depois do último cálculo, para não pesar na conta.
     clearTimeout(soltarCatalogo);
@@ -102,15 +110,15 @@
   const danoBase = (nivel, poder, atk, def) => ((2 * nivel / 5 + 2) * poder * atk / Math.max(1, def)) / 50 + 2;
 
   function statsSelvagem(m, esp, nivel) {
-    const lend = !!m.mistico.ehLendarioOuMitico?.(esp.pokeId);
-    const mult = m.nota.multDeNascenca(1, false, lend);
+    const lend = !!m.mistico?.ehLendarioOuMitico?.(esp.pokeId);
+    const mult = m.nota?.multDeNascenca?.(1, false, lend) ?? 1;
     const s = {};
     for (const k of STATS) s[k] = Math.round(((esp[BASE[k]] ?? 0) + 2 * REGRA.ivSelvagem) * nivel / 100 * mult);
     return s;
   }
 
   function sazonalMult(m, ctx, tiposAtk, tiposDef) {
-    return ctx.tipoDoDia ? m.sazonal.multDanoSazonal(ctx.tipoDoDia, tiposAtk, tiposDef) : 1;
+    return ctx.tipoDoDia ? m.sazonal?.multDanoSazonal?.(ctx.tipoDoDia, tiposAtk, tiposDef) ?? 1 : 1;
   }
 
   /** Golpes do seu pokémon, com recarga já descontada pelo Speed (como o jogo faz). */
@@ -250,10 +258,10 @@
 
     // Outland: o tier que vale agora (o escolhido, limitado pelo nível — a mesma regra do jogo, que também
     // aceita os ids antigos 1–8) e o melhor que o nível libera. Desde a v1.4xx são 40 tiers (×1 a ×20).
-    const tiers = w.outlandTiers?.length ? w.outlandTiers : m.tiersMod.catalogoOutlandTiers();
+    const tiers = w.outlandTiers?.length ? w.outlandTiers : m.tiersMod?.catalogoOutlandTiers?.() ?? [];
     const liberados = tiers.filter((x) => eu.level >= x.nivel);
     const melhorTier = liberados.at(-1) ?? tiers[0] ?? { tier: 1, mult: 1 };
-    const idValido = m.tiersMod.tierOutlandValido(eu.outlandTier ?? m.tiersMod.OUTLAND_TIER_PADRAO, eu.level);
+    const idValido = m.tiersMod?.tierOutlandValido ? m.tiersMod.tierOutlandValido(eu.outlandTier ?? m.tiersMod.OUTLAND_TIER_PADRAO, eu.level) : eu.outlandTier;
     const tierAtual = tiers.find((x) => x.tier === idValido) ?? melhorTier;
     const drops = dropsOutland(m, w);
     // O analisador do próprio jogo calcula os drops da Outland só com o multiplicador do tier, sem o bônus de loot.
@@ -292,7 +300,7 @@
       bonus: { multXpTreinador: +multTr.toFixed(2), multXpPokemon: +multPk.toFixed(2), lootPct: Math.round(bonusLoot), tipoDoDia: ctx.tipoDoDia },
       ritmo: { mortoPadraoS: +mortoPadrao.toFixed(1), medidas: Object.keys(mortoDe).length },
       outland: { tierAtual, melhorTier, tiers, drops: drops.map(({ id, nome, chance, itemId }) => ({ id, nome, chance, itemId })), multLoot },
-      taxaItemOrb: m.taxa.TAXA_ORB_PLANA,
+      taxaItemOrb: m.taxa?.TAXA_ORB_PLANA ?? 0.15,
       economia: w.economia ?? null,
       porXp: [...seguras].sort((x, y) => y.xpPokemonH - x.xpPokemonH).slice(0, max),
       porOuro: [...seguras].sort((x, y) => y.ouroH - x.ouroH).slice(0, max),
@@ -323,6 +331,7 @@
     const topo = [...bolas].sort(porRate).find((b) => /beast/i.test(b.nome)) ?? [...bolas].sort(porRate)[0];
     const ouro = [...bolas].filter((b) => b.compravel && Number(b.priceGold) > 0).sort(porRate)[0] ?? null;
     const shinyDex = new Set((w.shinyDex ?? []).map(String));
+    if (!m.degrau || !m.teto) return { erro: 'sem-dados' };
     const chaves = m.degrau.chavesEmHunt(w.hunts);
     const dexBase = (id) => (id >= 13000 ? id % 1000 : m.formas.dexBaseDaForma?.(id) ?? id);
     const temShiny = (id) => !m.outland.isOutlandPokeId?.(id) && shinyDex.has(String(dexBase(id)));
@@ -393,7 +402,7 @@
       { id: 'fragChave', nome: 'Fragmento de Chave', chance: Number(w.casas?.fragmento?.chanceDrop) || 0, itemId: w.casas?.fragmento?.itemId ?? 70011 },
       { id: 'fragShiny', nome: 'Fragmento de Shiny Stone', chance: Number(w.shinyStone?.chanceDrop) || 0, itemId: w.shinyStoneFragId ?? 70012 },
       { id: 'fragBicicleta', nome: 'Fragmento de Bicicleta', chance: Number(w.bicicletas?.fragmento?.chanceDrop) || 0, itemId: w.bicicletas?.fragmento?.itemId ?? 70013 },
-      { id: 'osso', nome: 'Osso de Sacrifício', chance: Number(m.sac.CHANCE_OSSO_SACRIFICIO) || 0, itemId: m.sac.OSSO_SACRIFICIO_ID ?? 70018 },
+      { id: 'osso', nome: 'Osso de Sacrifício', chance: Number(m.sac?.CHANCE_OSSO_SACRIFICIO) || 0.000004, itemId: m.sac?.OSSO_SACRIFICIO_ID ?? 70018 },
     ];
   }
 
@@ -412,7 +421,7 @@
     if (!fonte?.welcome) throw new Error('o jogo ainda não mandou os dados desta conta — espere conectar');
     const merc = fonte.mercado;
     if (!merc?.em) throw new Error('abra o RMT (Mercado da Comunidade) nesta conta, na vitrine de itens');
-    const m = await carregarModulos();
+    const m = await carregarModulos(['taxa', 'pedras', 'sac'], ['taxa']);
     const w = fonte.welcome;
     const cat = new Map((w.mercadoCatalogo ?? []).map((i) => [i.id, i]));
     // A taxa do jogo é sobre o TOTAL da venda (arredondada para cima): por unidade, conta num lote de 100.
@@ -434,7 +443,7 @@
       });
     }
     const comPreco = linhas.filter((l) => l.gemasPorMilhao != null);
-    const ehPedraComum = (l) => m.pedras.PEDRAS?.has(l.nome);
+    const ehPedraComum = (l) => !!m.pedras?.PEDRAS?.has(l.nome);
     const viaveis = comPreco.filter((l) => !ehPedraComum(l))
       .sort((a, b) => (b.unidGemas > 0) - (a.unidGemas > 0) || b.gemasPorMilhao - a.gemasPorMilhao);
     const drops = Object.fromEntries(dropsOutland(m, w).map((d) => {
@@ -449,5 +458,31 @@
     };
   }
 
-  window.__launcherHunt = { calcular, rmt, versao: 5 };
+  /**
+   * Sniper: o valor de venda ao NPC de cada pokémon anunciado (precoVendaDoPokemon do jogo). É o piso
+   * "sem erro": quem anuncia abaixo disso perde para o próprio NPC — quase sempre é um zero a menos.
+   * fichas: [{ id, speciesId, level, quality, shiny, especieOrigem }]  →  { [id]: ouro }
+   */
+  async function valorNpc(fichas = []) {
+    const m = await carregarModulos(Object.keys(MODULOS), ['outland', 'venda']);
+    const especies = await carregarCatalogo(m);
+    const buscar = (id) => especies.get(Number(id));
+    const out = {};
+    for (const f of fichas) {
+      try { out[f.id] = m.venda.precoVendaDoPokemon(f, buscar); } catch { out[f.id] = null; }
+    }
+    return out;
+  }
+
+  /** O nome de cada espécie (para o log do sniper e o acompanhamento do mercado). */
+  async function nomesEspecies(ids = []) {
+    const m = await carregarModulos(Object.keys(MODULOS), ['outland']);
+    const especies = await carregarCatalogo(m);
+    return Object.fromEntries(ids.map((id) => [id, especies.get(Number(id))?.name ?? '#' + id]));
+  }
+
+  /** Os módulos do jogo que não foram achados nesta versão (aparece no diagnóstico). */
+  const modulosFaltando = () => [...faltando].map((n) => MODULOS[n]);
+
+  window.__launcherHunt = { calcular, rmt, valorNpc, nomesEspecies, modulosFaltando, versao: 6 };
 })();

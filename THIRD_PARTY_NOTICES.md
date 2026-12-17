@@ -35,6 +35,10 @@ O motor **Onde caçar?** ([src/game/hunt-engine.js](src/game/hunt-engine.js)) é
 
 A ideia de um painel "onde caçar" dentro do jogo veio das ferramentas da comunidade: o Guia HardToCapture (usado até a 1.0), a extensão [/hunt for PokeIdle](https://chromewebstore.google.com/detail/mhnplloljgchpfpcpbhmcokmnefodjnh) (embutida na 1.1 e removida na 1.2, quando parou de funcionar) e o site da comunidade pokeidle-gg. Nenhum código delas faz parte do launcher.
 
+## Ideias da comunidade
+
+O Sniper segue a mesma estratégia pública da extensão Rotom Sniper (alternar "recentes" e "menor preço", ler o resumo do RMT e disparar logo depois da trava com reforços), reescrita do zero para o launcher. O Mercado ao vivo (tendência pela mediana, transferências de preço 1–2 fora) se inspira no acompanhamento de mercado do guia da comunidade pokeidleguide.io, e o relatório flutuante e o modo leve, no Hubzy. Nenhum código, dado ou serviço deles faz parte do launcher: os números vêm do próprio jogo, lidos na sua conta.
+
 ## Pokémon / Pokéidle.io
 
 Pokémon é marca registrada da Nintendo, Game Freak, Creatures Inc. e The Pokémon Company. Pokéidle.io pertence aos seus respectivos donos. Este projeto não tem vínculo com nenhum deles e não distribui nenhum recurso (imagens, sons, código) do jogo — o jogo é carregado diretamente do site oficial.

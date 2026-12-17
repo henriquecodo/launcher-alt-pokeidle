@@ -1,0 +1,614 @@
+/**
+ * Mercado, Sniper, Pokébolas automáticas e Relatório flutuante.
+ *
+ * Tudo passa pelas regras do jogo (Termos, seção 5: automação é permitida no jogo e no Mercado, desde
+ * que não burle limites, travas e retenções nem sobrecarregue o servidor):
+ *  - UMA conta "observadora" pede ao servidor, de tempos em tempos (no mínimo a cada 15 s), os anúncios
+ *    mais recentes, o histórico global de vendas e (a cada 10 min) as médias de 7 dias. O próprio jogo
+ *    freia o envio (no máximo 6 mensagens a cada 3 s por conta) e a conta em que você estiver usando o
+ *    mercado nunca é usada para isso.
+ *  - Todo anúncio fica 2 min travado depois de criado; os pedidos de compra dos 3 primeiros segundos
+ *    depois da trava entram num sorteio com chance igual para todos. O sniper manda o pedido de cada
+ *    conta escolhida dentro dessa janela — o mesmo que um jogador faria clicando na hora certa.
+ */
+const SYM_JS = "window[Symbol.for('launcher.jogo')]";
+const PEDRAS_COMUNS = new Set(['Sun Stone', 'Fire Stone', 'Water Stone', 'Leaf Stone', 'Thunder Stone', 'Ice Stone', 'Punch Stone', 'Venom Stone',
+  'Earth Stone', 'Feather Stone', 'Enigma Stone', 'Cocoon Stone', 'Rock Stone', 'Darkness Stone', 'Ancient Stone', 'Metal Stone', 'Heart Stone']);
+const HIST_GUARDAR_MS = 48 * 3600e3;
+const MEDIAS_CADA_MS = 10 * 60e3;
+const HIST_CADA_MS = 60e3;
+const LOG_MAX = 300;
+
+const SNIPER_PADRAO = { ligado: false, comprar: false, contas: [true, true, true, true], pokemon: true, itens: true, pctNpc: 50, pctMediana: 25, minVendasEspecie: 8,
+  pctItem: 35, minVendasItem: 5, maxOuro: 20_000_000, gemas: false, maxGemas: 50, intervaloS: 8 };
+const SNIPER_MIN_S = 5; // a trava de 2 min dos anúncios dá folga; abaixo disso só pesaria no servidor
+const BOLA_PADRAO = { ligado: false, bolaId: null, minimo: 300, comprar: 500, contas: [true, true, true, true] };
+
+const merc = {
+  hist: new Map(),        // chave → venda compacta { em, tipo, u (preço unitário), q, m (moeda), it (itemId), sp (speciesId), sh (shiny) }
+  medias: {}, mediasEm: 0,
+  catalogo: new Map(),    // itemId → { nome, categoria }
+  bolas: [],              // catalogoBolas do jogo
+  especies: {},           // speciesId → nome
+  vistos: new Set(),      // anúncios já avaliados pelo sniper
+  pendentes: new Map(),   // anúncio → { contas, em, texto, preco, moeda }
+  log: [],
+  status: { observadora: null, cicloEm: 0, anuncios: 0, aviso: '' },
+  cursor: new Map(),      // por conta: { ev, vit: { pokemon, item }, histEm, resumoEm, itemEm }
+  resumo: {}, itemPedidoEm: new Map(), paginaExtra: new Set(), voltaSniper: 0,
+  ultimoHistPedido: 0, ultimaMediaPedida: 0, salvoEm: 0, bolaEm: new Map(),
+};
+let painelAba = 'mercado';
+
+// ---------- util ----------
+// Completa a configuração com os padrões NO PRÓPRIO objeto (o formulário e o ciclo mexem no mesmo).
+function completar(chave, padrao) {
+  const c = (cfg[chave] && typeof cfg[chave] === 'object') ? cfg[chave] : (cfg[chave] = {});
+  for (const [k, v] of Object.entries(padrao)) if (!(k in c)) c[k] = Array.isArray(v) ? [...v] : v;
+  return c;
+}
+const sniperCfg = () => completar('sniper', SNIPER_PADRAO);
+const bolaCfg = () => completar('autoBola', BOLA_PADRAO);
+const nomeConta = (p) => cfg.accounts[p.idx].name;
+const hora = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const moedaTxt = (m) => (m === 'orb' ? 'Gemas' : 'moedas');
+const precoTxt = (v, m) => (m === 'orb' ? `${num(v)} Gemas` : `${fmt(v)} moedas`);
+const mediana = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
+const diag = (linha) => { try { window.launcher.diag(linha); } catch {} };
+
+function registrar(e) {
+  merc.log.push({ em: Date.now(), ...e });
+  if (merc.log.length > LOG_MAX) merc.log.splice(0, merc.log.length - LOG_MAX);
+  window.launcher.dadosSalvar('sniper', { log: merc.log });
+  if (painelAberto() && (painelAba === 'sniper' || painelAba === 'bolas')) pintarPainel();
+}
+
+// ---------- leitura de cada conta (uma chamada por conta por ciclo) ----------
+function cursorDe(p) {
+  if (!merc.cursor.has(p.idx)) merc.cursor.set(p.idx, { ev: Date.now(), vit: { pokemon: 0, item: 0 }, histEm: 0, resumoEm: 0, itemEm: 0 });
+  return merc.cursor.get(p.idx);
+}
+
+async function lerConta(p, pedidos = []) {
+  const c = cursorDe(p);
+  const precisaCatalogo = !merc.catalogo.size || !merc.bolas.length;
+  const bruto = await js(p, `(() => {
+    const f = ${SYM_JS};
+    if (!f || !f.eu || !f.enviar) return null;
+    const usando = Date.now() - (f.usuarioMercadoEm || 0) < 90000;
+    const enviados = [];
+    if (!usando) for (const m of ${JSON.stringify(pedidos)}) enviados.push(f.enviar(m));
+    const mc = f.mercado || {};
+    const vit = {};
+    for (const t of ['pokemon', 'item']) { const v = mc.vitrine && mc.vitrine[t]; if (v && v.em > ${JSON.stringify(c.vit)}[t]) vit[t] = v; }
+    const porItem = Object.values(mc.itemLinhas || {}).filter((x) => x.em > ${c.itemEm});
+    return JSON.stringify({
+      usando, enviados, desvio: f.desvio || 0, nick: f.eu.nick || '', id: f.eu.id == null ? null : f.eu.id, balls: f.eu.balls || null, gold: f.eu.gold == null ? null : f.eu.gold,
+      vitrine: vit, porItem, resumo: mc.resumoEm > ${c.resumoEm} ? mc.resumo : null, resumoEm: mc.resumoEm || 0, hist: mc.histEm > ${c.histEm} ? mc.hist.slice(-400) : null, histEm: mc.histEm || 0,
+      medias: mc.mediasEm > ${merc.mediasEm} ? mc.medias : null, mediasEm: mc.mediasEm || 0,
+      eventos: (f.eventos || []).filter((e) => e.em > ${c.ev}),
+      catalogo: ${precisaCatalogo} && f.welcome ? f.welcome.mercadoCatalogo : null,
+      bolas: ${precisaCatalogo} && f.welcome ? f.welcome.catalogoBolas : null,
+    });
+  })()`);
+  if (!bruto) return null;
+  let d;
+  try { d = JSON.parse(bruto); } catch { return null; }
+  p.jogo = { id: d.id, nick: d.nick, balls: d.balls, gold: d.gold, desvio: d.desvio, usando: d.usando };
+  if (d.catalogo) for (const i of d.catalogo) merc.catalogo.set(i.id, { nome: i.nome, categoria: i.categoria });
+  if (d.bolas) merc.bolas = d.bolas;
+  if (d.medias) { merc.medias = d.medias; merc.mediasEm = d.mediasEm; }
+  if (d.hist) { c.histEm = d.histEm; guardarHistorico(d.hist); }
+  for (const t of Object.keys(d.vitrine)) c.vit[t] = d.vitrine[t].em;
+  if (d.resumo) { c.resumoEm = d.resumoEm; merc.resumo = d.resumo; }
+  if (d.porItem.length) c.itemEm = Math.max(...d.porItem.map((x) => x.em));
+  if (d.eventos.length) { c.ev = Math.max(...d.eventos.map((e) => e.em)); aoEventos(p, d.eventos); }
+  return d;
+}
+
+// ---------- histórico de vendas ----------
+function guardarHistorico(linhas) {
+  for (const l of linhas) {
+    if (!l || (l.tipo !== 'item' && l.tipo !== 'pokemon')) continue;
+    const q = Number(l.qtd) || 1;
+    const u = Number(l.bruto) / q;
+    const em = typeof l.em === 'number' ? l.em : Date.parse(l.em);
+    if (!(u > 2) || !em) continue; // preço 1 ou 2 = transferência entre contas, não é mercado
+    const k = [l.id, em, l.bruto, l.comprador].join('|');
+    if (merc.hist.has(k)) continue;
+    merc.hist.set(k, { em, tipo: l.tipo, u, q, m: l.moeda === 'orb' ? 'orb' : 'gold', it: l.tipo === 'item' ? idDoItem(l) : null,
+      sp: Number(l.ficha?.speciesId) || null, sh: !!l.ficha?.shiny, nome: l.ficha?.nome || l.nome || l.item?.nome || null });
+  }
+  const limite = Date.now() - HIST_GUARDAR_MS;
+  for (const [k, v] of merc.hist) if (v.em < limite) merc.hist.delete(k);
+  if (Date.now() - merc.salvoEm > 5 * 60e3) {
+    merc.salvoEm = Date.now();
+    window.launcher.dadosSalvar('mercado', { hist: [...merc.hist.entries()], especies: merc.especies });
+  }
+}
+
+const nomeDoItem = (id, alt) => merc.catalogo.get(id)?.nome || alt || `#${id}`;
+/** O id do item de um anúncio ou venda: o jogo manda em itemId, na ficha, ou só o nome. */
+function idDoItem(a) {
+  const id = Number(a.itemId ?? a.ficha?.itemId ?? a.item?.id);
+  if (id) return id;
+  const nome = a.ficha?.nome || a.nome || a.item?.nome;
+  if (!nome) return null;
+  for (const [k, v] of merc.catalogo) if (v.nome === nome) return k;
+  return null;
+}
+
+/** Mediana do preço unitário de uma espécie (mesma moeda e mesmo "shiny") nas vendas guardadas. */
+function medianaEspecie(sp, shiny, moeda, antesDe = Infinity) {
+  const xs = [];
+  for (const v of merc.hist.values()) if (v.tipo === 'pokemon' && v.sp === sp && v.sh === shiny && v.m === moeda && v.em < antesDe) xs.push(v.u);
+  return { n: xs.length, med: mediana(xs) };
+}
+
+/** O resumo da última hora: por item e por espécie, contra a referência (média de 7 dias / mediana guardada). */
+function resumoMercado() {
+  const agora = Date.now();
+  const hora1 = agora - 3600e3;
+  const grupos = new Map();
+  let vendas = 0, ouro = 0, gemas = 0;
+  for (const v of merc.hist.values()) {
+    if (v.em < hora1) continue;
+    vendas++;
+    if (v.m === 'orb') gemas += v.u * v.q; else ouro += v.u * v.q;
+    const chave = v.tipo === 'item' ? `i:${v.it || v.nome}:${v.m}` : `p:${v.sp}:${v.sh ? 1 : 0}:${v.m}`;
+    if (!grupos.has(chave)) grupos.set(chave, { chave, tipo: v.tipo, it: v.it, sp: v.sp, sh: v.sh, m: v.m, vendas: 0, unid: 0, precos: [], nome: v.nome });
+    const g = grupos.get(chave);
+    g.vendas++; g.unid += v.q; g.precos.push(v.u);
+  }
+  let somaPeso = 0, somaLog = 0;
+  const linhas = [...grupos.values()].map((g) => {
+    const med1h = mediana(g.precos);
+    let ref = null, refTxt = '';
+    if (g.tipo === 'item') {
+      const md = merc.medias?.[g.it]?.[g.m];
+      if (md && md.media > 0 && (md.unidades || 0) >= 3) { ref = md.media; refTxt = 'média 7 dias'; }
+    } else {
+      const r = medianaEspecie(g.sp, g.sh, g.m, hora1);
+      if (r.n >= 8) { ref = r.med; refTxt = `mediana de ${r.n} vendas`; }
+    }
+    const varPct = ref ? (med1h / ref - 1) * 100 : null;
+    if (ref && g.vendas >= 2) { somaPeso += g.vendas; somaLog += g.vendas * Math.log(med1h / ref); }
+    const nome = g.tipo === 'item' ? nomeDoItem(g.it, g.nome) : `${merc.especies[g.sp] || g.nome || '#' + g.sp}${g.sh ? ' ✨' : ''}`;
+    return { ...g, nome, med1h, ref, refTxt, varPct };
+  }).sort((a, b) => b.vendas - a.vendas);
+  const indice = somaPeso >= 5 ? (Math.exp(somaLog / somaPeso) - 1) * 100 : null;
+  const desde = merc.hist.size ? Math.min(...[...merc.hist.values()].map((v) => v.em)) : null;
+  return { vendas, ouro, gemas, linhas, indice, desde, total: merc.hist.size };
+}
+
+// ---------- ciclo da conta observadora ----------
+function escolherObservadora() {
+  const candidatas = online().filter((p) => p.ready && !p.state.tomada && !(p.jogo && p.jogo.usando));
+  return candidatas.sort((a, b) => b.idx - a.idx)[0] || null; // de preferência uma alt (a última conta)
+}
+
+const pedidoVitrine = (tipo, moeda, ordem = 'recentes', pagina = 0) => ({ t: 'market.listar', tipo, moeda, busca: '', ordem, criterios: [], elementos: [],
+  tiposUnidos: tipo === 'pokemon', categoria: '', soShiny: false, soP5: false, soMega: false, soLendario: false, soTmElemental: false, soTmAoe: false,
+  semOutland: false, pagina, especieId: 0 });
+
+// Ciclo do SNIPER (a cada N s, padrão 8): pokémon alternando "mais recentes" e "menor preço" (o menor preço
+// pega também anúncio antigo que teve o preço baixado — mudar o preço trava de novo por 2 min), itens pelo
+// resumo do RMT (o menor anúncio de TODOS os itens numa consulta) e, para os itens baratos, os vendedores.
+// Se uma página vier inteira de anúncios novos, a próxima volta também pede a página seguinte.
+async function cicloSniper() {
+  const s = sniperCfg();
+  if (!s.ligado) return;
+  const p = escolherObservadora();
+  merc.status.observadora = p ? nomeConta(p) : null;
+  if (!p) { merc.status.aviso = 'nenhuma conta online e livre para observar'; return; }
+  const volta = merc.voltaSniper++;
+  const pedidos = [];
+  if (s.pokemon) {
+    const ordens = [['recentes', s.gemas ? '' : 'gold'], ['menor_preco', 'gold'], ...(s.gemas ? [['menor_preco', 'orb']] : [])];
+    const [ordem, moeda] = ordens[volta % ordens.length];
+    pedidos.push(pedidoVitrine('pokemon', moeda, ordem));
+    if (merc.paginaExtra.delete('pokemon')) pedidos.push(pedidoVitrine('pokemon', s.gemas ? '' : 'gold', 'recentes', 1));
+  }
+  if (s.itens) {
+    pedidos.push({ t: 'market.itens', elementos: [], categoria: '' });
+    for (const [itemId, moeda] of itensBaratos().slice(0, 2)) {
+      pedidos.push({ t: 'market.item', itemId, moeda });
+      merc.itemPedidoEm.set(itemId + ':' + moeda, Date.now());
+    }
+  }
+  const d = await lerConta(p, pedidos);
+  merc.status.cicloEm = Date.now();
+  merc.status.aviso = d && d.usando ? 'você está usando o mercado nessa conta — pausa nela' : '';
+  if (!d) return;
+  const vitrine = { ...d.vitrine };
+  for (const x of d.porItem) vitrine['item:' + x.itemId + ':' + x.moeda] = { linhas: x.linhas.map((a) => ({ ...a, tipo: 'item', itemId: a.itemId ?? x.itemId, moeda: a.moeda ?? x.moeda })) };
+  await avaliarVitrine(p, vitrine);
+  if (painelAberto() && painelAba === 'sniper') pintarPainel();
+}
+
+// Itens cujo MENOR anúncio no resumo do RMT já passa na regra: vale buscar os vendedores (no máximo
+// 1 vez a cada 20 s por item).
+function itensBaratos() {
+  const s = sniperCfg();
+  const out = [];
+  for (const [idTxt, r] of Object.entries(merc.resumo || {})) {
+    const id = Number(idTxt);
+    if (PEDRAS_COMUNS.has(nomeDoItem(id))) continue;
+    for (const moeda of s.gemas ? ['gold', 'orb'] : ['gold']) {
+      const min = Number(moeda === 'orb' ? r?.minOrb : r?.minGold);
+      const md = merc.medias?.[id]?.[moeda];
+      if (!(min > 0) || !md || !(md.media > 0) || (md.unidades || 0) < s.minVendasItem) continue;
+      if (min > md.media * s.pctItem / 100) continue;
+      if (Date.now() - (merc.itemPedidoEm.get(id + ':' + moeda) || 0) < 20e3) continue;
+      out.push([id, moeda]);
+    }
+  }
+  return out;
+}
+
+async function cicloMercado() {
+  const s = sniperCfg();
+  const acompanhar = cfg.mercadoAcompanhar !== false;
+  const p = escolherObservadora();
+  merc.status.observadora = p ? nomeConta(p) : null;
+  if (!p) { merc.status.aviso = 'nenhuma conta online e livre para observar'; return; }
+  const pedidos = [];
+  const agora = Date.now();
+  if ((acompanhar || s.ligado) && agora - merc.ultimoHistPedido >= HIST_CADA_MS) { pedidos.push({ t: 'market.historicoGlobal', pagina: 0, seq: -7 }); merc.ultimoHistPedido = agora; }
+  if ((acompanhar || s.ligado) && agora - merc.ultimaMediaPedida >= MEDIAS_CADA_MS) { pedidos.push({ t: 'market.medias' }); merc.ultimaMediaPedida = agora; }
+  const d = await lerConta(p, pedidos);
+  if (!s.ligado) { merc.status.cicloEm = Date.now(); merc.status.aviso = d && d.usando ? 'você está usando o mercado nessa conta — pausa nela' : ''; }
+  // As outras contas: só os eventos (resultado das compras) e o estoque de pokébolas.
+  for (const q of online()) if (q !== p && q.ready) await lerConta(q);
+  if (merc.especiesPedir?.size) await buscarNomesEspecies(p);
+  autoBolas();
+  if (painelAberto()) pintarPainel();
+}
+
+async function buscarNomesEspecies(p) {
+  const ids = [...merc.especiesPedir].slice(0, 200);
+  merc.especiesPedir.clear();
+  await garantirMotor(p);
+  const bruto = await js(p, `window.__launcherHunt.nomesEspecies(${JSON.stringify(ids)}).then((r) => JSON.stringify(r)).catch(() => '{}')`);
+  try { Object.assign(merc.especies, JSON.parse(bruto)); } catch {}
+}
+
+// ---------- sniper ----------
+async function avaliarVitrine(obs, vitrine) {
+  const s = sniperCfg();
+  const nossos = new Set(online().map((q) => (q.jogo?.nick || '').toLowerCase()).filter(Boolean));
+  const nossosIds = new Set(online().map((q) => q.jogo?.id).filter((x) => x != null));
+  const novos = [];
+  for (const tipo of Object.keys(vitrine)) {
+    const ls = vitrine[tipo].linhas || [];
+    if (tipo === 'pokemon' && ls.length >= 10 && ls.every((a) => a && !merc.vistos.has(a.id))) merc.paginaExtra.add('pokemon');
+    for (const a of ls) {
+      if (!a || merc.vistos.has(a.id)) continue;
+      merc.vistos.add(a.id);
+      merc.status.anuncios++;
+      if ((a.vendedor && nossos.has(String(a.vendedor).toLowerCase())) || (a.vendedorId != null && nossosIds.has(a.vendedorId))) continue; // nunca compra de você mesmo
+      if (a.moeda === 'orb' && !s.gemas) continue;
+      novos.push(a);
+    }
+  }
+  if (merc.vistos.size > 20000) merc.vistos = new Set([...merc.vistos].slice(-5000));
+  if (!novos.length) return;
+  // Pokémon novos: nomes e valor de venda ao NPC pelo motor (na conta observadora).
+  const pokes = novos.filter((a) => a.tipo === 'pokemon' && a.ficha);
+  let npc = {};
+  if (pokes.length && s.pokemon) {
+    for (const a of pokes) if (a.ficha.speciesId && !merc.especies[a.ficha.speciesId]) (merc.especiesPedir ||= new Set()).add(a.ficha.speciesId);
+    await garantirMotor(obs);
+    const fichas = pokes.map((a) => ({ id: a.id, speciesId: a.ficha.speciesId, especieOrigem: a.ficha.especieOrigem, level: a.ficha.level, quality: a.ficha.quality, shiny: !!a.ficha.shiny }));
+    const bruto = await js(obs, `window.__launcherHunt.valorNpc(${JSON.stringify(fichas)}).then((r) => JSON.stringify(r)).catch(() => '{}')`);
+    try { npc = JSON.parse(bruto) || {}; } catch {}
+    if (merc.especiesPedir?.size) await buscarNomesEspecies(obs);
+  }
+  for (const a of novos) {
+    const ok = a.tipo === 'pokemon' ? (s.pokemon ? avaliarPokemon(a, npc[a.id]) : null) : (s.itens ? avaliarItem(a) : null);
+    if (ok) oportunidade(a, ok);
+  }
+}
+
+function avaliarItem(a) {
+  const s = sniperCfg();
+  const id = idDoItem(a);
+  const nome = nomeDoItem(id, a.ficha?.nome || a.nome || a.item?.nome);
+  if (!id) return null;
+  if (PEDRAS_COMUNS.has(nome)) return null;
+  const md = merc.medias?.[id]?.[a.moeda];
+  if (!md || !(md.media > 0) || (md.unidades || 0) < s.minVendasItem) return null;
+  const preco = Number(a.preco);
+  if (!(preco > 0) || preco > md.media * s.pctItem / 100) return null;
+  return { nome, ref: md.media, refTxt: `média 7 dias (${num(md.unidades)} vendidos)`, pct: (preco / md.media) * 100 };
+}
+
+function avaliarPokemon(a, valorNpc) {
+  const s = sniperCfg();
+  const f = a.ficha;
+  const preco = Number(a.preco);
+  if (!(preco > 0)) return null;
+  const nome = `${merc.especies[f.speciesId] || f.nome || '#' + f.speciesId}${f.shiny ? ' ✨' : ''} Nv ${num(f.level || 1)}`;
+  // 1) abaixo do valor de venda ao NPC (só em moedas: o NPC paga em moedas)
+  if (a.moeda !== 'orb' && valorNpc > 0 && preco <= valorNpc * s.pctNpc / 100) {
+    return { nome, ref: valorNpc, refTxt: 'venda ao NPC', pct: (preco / valorNpc) * 100 };
+  }
+  // 2) muito abaixo do que a espécie costuma vender
+  const r = medianaEspecie(Number(f.speciesId), !!f.shiny, a.moeda);
+  if (r.n >= s.minVendasEspecie && preco <= r.med * s.pctMediana / 100) {
+    return { nome, ref: r.med, refTxt: `mediana de ${r.n} vendas`, pct: (preco / r.med) * 100 };
+  }
+  return null;
+}
+
+function oportunidade(a, av) {
+  const s = sniperCfg();
+  const qtd = Math.max(1, Number(a.qtd) || 1);
+  const total = Number(a.preco) * qtd;
+  const teto = a.moeda === 'orb' ? s.maxGemas : s.maxOuro;
+  const base = { id: a.id, item: av.nome, preco: Number(a.preco), qtd, moeda: a.moeda, ref: av.ref, refTxt: av.refTxt, pct: av.pct };
+  registrar({ tipo: 'detectado', ...base, texto: `${av.nome}${qtd > 1 ? ` ×${qtd}` : ''} por ${precoTxt(Number(a.preco), a.moeda)} (${num(av.pct, 0)}% da ${av.refTxt})` });
+  toast(`Sniper: ${av.nome} por ${precoTxt(Number(a.preco), a.moeda)} — ${num(av.pct, 0)}% da referência`);
+  if (!s.comprar) return;
+  if (total > teto) { registrar({ tipo: 'pulado', ...base, texto: `acima do seu limite por compra (${precoTxt(teto, a.moeda)})` }); return; }
+  const compradoras = online().filter((q) => s.contas[q.idx] && q.ready && !q.state.tomada);
+  if (!compradoras.length) { registrar({ tipo: 'pulado', ...base, texto: 'nenhuma conta escolhida está online' }); return; }
+  // A trava acaba em compravelEm (relógio do servidor) e os pedidos dos 3 primeiros segundos depois dela
+  // entram no sorteio. A compra é agendada DENTRO da página de cada conta (fonte.agendarCompra): 1º pedido
+  // 0,12 s depois da trava (+0,25 s por conta), reforços em +0,7 s e +1,5 s se o jogo ainda não confirmou.
+  const libera = Number(a.compravelEm || 0);
+  const desvio = compradoras[0].jogo?.desvio || 0;
+  const liberaLocal = libera + desvio;
+  merc.pendentes.set(Number(a.id), { contas: compradoras.map((q) => q.idx), em: Date.now(), ...base });
+  const msg = { t: 'market.comprar', id: Number(a.id), qtd, preco: Number(a.preco), moeda: a.moeda, sorteioUi: 1 };
+  compradoras.forEach((q, i) => {
+    js(q, `(() => { const f = ${SYM_JS}; return !!(f && f.agendarCompra && f.agendarCompra(${JSON.stringify(msg)}, ${libera}, ${120 + i * 250})); })()`)
+      .then((ok) => { if (!ok) registrar({ tipo: 'erro', conta: nomeConta(q), ...base, texto: 'não deu para agendar nesta conta (recarregando?)' }); });
+  });
+  registrar({ tipo: 'agendado', ...base, texto: `${compradoras.map(nomeConta).join(', ')} vão pedir ${liberaLocal > Date.now() ? `às ${hora(liberaLocal)} (fim da trava, janela do sorteio)` : 'agora (já liberado)'}` });
+}
+
+// Resultado: "marketComprado" (comprou), "mktSorteio" fase "fim" (ok = ganhou o sorteio; perdeu = outro levou),
+// e erros do servidor logo depois de um pedido (preço mudou, sem saldo, conta pede código, KYC...).
+function aoEventos(p, eventos) {
+  for (const e of eventos) {
+    const pend = e.id != null ? merc.pendentes.get(Number(e.id)) : [...merc.pendentes.values()].find((x) => x.contas.includes(p.idx) && Date.now() - x.em < 30e3);
+    if (!pend || !pend.contas.includes(p.idx)) continue;
+    const base = { conta: nomeConta(p), id: pend.id, item: pend.item, preco: pend.preco, qtd: pend.qtd, moeda: pend.moeda, ref: pend.ref };
+    if (e.k === 'launcherPedido') {
+      registrar({ tipo: e.ok ? 'tentou' : 'erro', ...base, texto: e.ok ? `pedido de compra enviado (tentativa ${e.tentativa})` : 'não deu para enviar (conexão ou freio de envio)' });
+      continue;
+    }
+    if (e.k === 'marketComprado' || e.k === 'marketCompradoLote' || (e.k === 'mktSorteio' && e.fase === 'fim' && e.ok)) {
+      if (pend.ganhou) continue;
+      pend.ganhou = true;
+      const lucro = pend.ref ? pend.ref * pend.qtd - pend.preco * pend.qtd : null;
+      registrar({ tipo: 'ganhou', ...base, texto: `COMPROU por ${precoTxt(pend.preco * pend.qtd, pend.moeda)}${lucro > 0 ? ` (referência ${precoTxt(pend.ref * pend.qtd, pend.moeda)})` : ''}` });
+      toast(`Sniper: ${nomeConta(p)} comprou ${pend.item}!`);
+      diag(`sniper: ${nomeConta(p)} comprou ${pend.item} por ${pend.preco} ${pend.moeda}`);
+    } else if (e.k === 'mktSorteio' && e.fase === 'fim') {
+      registrar({ tipo: 'perdeu', ...base, texto: e.perdeu ? 'outro jogador levou no sorteio' : `não passou: ${e.msg || 'recusado'}` });
+    } else if (e.k === 'mktSorteio' && e.fase === 'entrou') {
+      registrar({ tipo: 'sorteio', ...base, texto: 'entrou no sorteio' });
+    } else if (e.k === 'erro') {
+      registrar({ tipo: 'erro', ...base, texto: `servidor recusou: ${e.msg || 'erro'}` });
+    }
+  }
+  for (const [id, x] of merc.pendentes) if (Date.now() - x.em > 10 * 60e3) merc.pendentes.delete(id);
+}
+
+// ---------- pokébolas automáticas ----------
+function autoBolas() {
+  const b = bolaCfg();
+  if (!b.ligado || !b.bolaId) return;
+  const bola = merc.bolas.find((x) => x.id === Number(b.bolaId));
+  if (!bola || !bola.compravel) return;
+  for (const p of online()) {
+    if (!b.contas[p.idx] || !p.jogo || !p.jogo.balls) continue;
+    const tem = Number(p.jogo.balls[bola.id]) || 0;
+    if (tem >= b.minimo) continue;
+    if (Date.now() - (merc.bolaEm.get(p.idx) || 0) < 2 * 60e3) continue; // espera o estoque atualizar
+    const custo = Number(bola.priceGold) * b.comprar;
+    if (p.jogo.gold != null && p.jogo.gold < custo) {
+      if (Date.now() - (merc.bolaEm.get(`sem${p.idx}`) || 0) > 30 * 60e3) {
+        merc.bolaEm.set(`sem${p.idx}`, Date.now());
+        registrar({ tipo: 'bola', conta: nomeConta(p), texto: `sem moedas para ${num(b.comprar)} ${bola.nome} (${fmt(custo)})` });
+      }
+      continue;
+    }
+    merc.bolaEm.set(p.idx, Date.now());
+    js(p, `(() => { const f = ${SYM_JS}; return !!(f && f.enviar && f.enviar(${JSON.stringify({ t: 'shop.buy', kind: 'ball', id: bola.id, qty: Number(b.comprar) })})); })()`)
+      .then((ok) => registrar({ tipo: 'bola', conta: nomeConta(p), texto: ok ? `tinha ${num(tem)} ${bola.nome} — comprou ${num(b.comprar)} (${fmt(custo)} moedas)` : 'não deu para enviar a compra agora' }));
+  }
+}
+
+// ---------- relatório flutuante ----------
+let flutuanteAberto = false;
+function dadosRelatorio() {
+  const ps = live();
+  const contas = ps.map((p) => {
+    const s = p.state || {};
+    const ses = s.sessao || {};
+    const horas = ses.ms ? ses.ms / 3.6e6 : 0;
+    return {
+      nome: nomeConta(p), on: !!s.loggedIn && !s.tomada && s.wsOpen !== false,
+      estado: !s.loggedIn ? 'fora' : s.tomada ? 'aberta em outro lugar' : s.wsOpen === false ? 'reconectando' : '',
+      xph: xpPerHour(p), sess: p.gained, ram: p.ramMb || 0, modo: s.ultra ? 'ULTRA' : s.eco ? 'sem cena' : '',
+      shinyV: ses.shiniesVistos || 0, shinyC: ses.shinies || 0, ouroH: horas > 0.05 ? (ses.gold || 0) / horas : null,
+      drops: { bossTokens: ses.bossTokens, fragChave: ses.fragChave, fragShiny: ses.fragShiny, fragBicicleta: ses.fragBicicleta, ossoSacrificio: ses.ossoSacrificio },
+    };
+  });
+  const xph = ps.reduce((t, p) => t + (xpPerHour(p) || 0), 0);
+  const s = sniperCfg();
+  return {
+    online: online().length, total: ps.length, xph, ram: ramTotalMb || 0, contas,
+    extra: `${s.ligado ? `Sniper ${s.comprar ? 'comprando' : 'avisando'}` : 'Sniper desligado'} · ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`,
+  };
+}
+async function alternarFlutuante() {
+  flutuanteAberto = await window.launcher.flutuanteAlternar();
+  $('#btn-flutuante').classList.toggle('on', flutuanteAberto);
+  if (flutuanteAberto) setTimeout(() => window.launcher.flutuanteDados(dadosRelatorio()), 600);
+}
+
+// ---------- painel ----------
+const painelAberto = () => $('#painel').classList.contains('aberto');
+function abrirPainel(aba) {
+  if (aba) painelAba = aba;
+  const el = $('#painel');
+  const abrir = aba ? true : !el.classList.contains('aberto');
+  el.classList.toggle('aberto', abrir);
+  $('#btn-mercado').classList.toggle('on', abrir);
+  if (abrir) pintarPainel();
+}
+
+function pintarPainel() {
+  const el = $('#painel');
+  const corpo = painelAba === 'sniper' ? abaSniper() : painelAba === 'bolas' ? abaBolas() : abaMercadoAgora();
+  el.innerHTML = `
+    <div class="sheet-head"><div><b>Mercado</b><small>${merc.status.observadora ? `observando com ${escH(merc.status.observadora)}${merc.status.cicloEm ? ' · ' + hora(merc.status.cicloEm) : ''}` : 'nenhuma conta online'}</small></div>
+      <div class="sheet-acoes"><button class="ibtn p-atualizar" data-tip="Atualizar agora"><i class="ic">${svgIcon('reload')}</i></button><button class="ibtn p-fechar" data-tip="Fechar"><i class="ic">${svgIcon('x')}</i></button></div></div>
+    <div class="sheet-tabs">
+      <button data-aba="mercado" class="${painelAba === 'mercado' ? 'on' : ''}">Agora</button>
+      <button data-aba="sniper" class="${painelAba === 'sniper' ? 'on' : ''}">Sniper${sniperCfg().ligado ? ' ●' : ''}</button>
+      <button data-aba="bolas" class="${painelAba === 'bolas' ? 'on' : ''}">Pokébolas${bolaCfg().ligado ? ' ●' : ''}</button>
+    </div>
+    <div class="sheet-corpo">${merc.status.aviso ? `<div class="sheet-dica">${escH(merc.status.aviso)}</div>` : ''}${corpo}</div>`;
+  $('.p-fechar', el).onclick = () => abrirPainel();
+  $('.p-atualizar', el).onclick = () => { merc.ultimoHistPedido = 0; merc.ultimaMediaPedida = 0; cicloMercado(); toast('Pedindo os números ao servidor…'); };
+  $$('.sheet-tabs button', el).forEach((b) => (b.onclick = () => { painelAba = b.dataset.aba; pintarPainel(); }));
+  ligarFormulario(el);
+}
+
+function abaMercadoAgora() {
+  const r = resumoMercado();
+  const acompanhar = cfg.mercadoAcompanhar !== false;
+  const chave = `<label class="p-linha"><input type="checkbox" data-cfg="mercadoAcompanhar" ${acompanhar ? 'checked' : ''}> Acompanhar o mercado (1 consulta por minuto, numa conta)</label>`;
+  if (!r.total) return `${chave}<div class="sheet-vazio"><b>Juntando as vendas…</b><p>O launcher lê o histórico global de vendas do jogo a cada minuto. Em alguns minutos aparecem os números da última hora.</p></div>`;
+  const ind = r.indice;
+  const sentido = ind == null ? 'sem dados suficientes' : ind > 5 ? 'em ALTA' : ind < -5 ? 'em BAIXA' : 'estável';
+  const cor = ind == null ? '' : ind > 5 ? 'ok' : ind < -5 ? 'ruim' : '';
+  const linhas = r.linhas.slice(0, 25).map((l) => `<tr>
+      <td>${escH(l.nome)}<small>${l.tipo === 'pokemon' ? 'pokémon' : 'item'} · ${moedaTxt(l.m)}</small></td>
+      <td class="n">${num(l.vendas)}${l.unid !== l.vendas ? `<small>${num(l.unid)} un.</small>` : ''}</td>
+      <td class="n">${l.m === 'orb' ? gem(l.med1h) : fmt(l.med1h)}</td>
+      <td class="n">${l.ref ? (l.m === 'orb' ? gem(l.ref) : fmt(l.ref)) : '—'}<small>${escH(l.refTxt)}</small></td>
+      <td class="n">${l.varPct == null ? '—' : `<em class="tag ${l.varPct > 5 ? 'ok' : l.varPct < -5 ? 'ruim' : ''}">${l.varPct > 0 ? '+' : ''}${num(l.varPct, 0)}%</em>`}</td></tr>`).join('');
+  return `${chave}
+    <div class="sheet-ctx"><span>Vendas na última hora <b>${num(r.vendas)}</b></span><span>Moedas <b>${fmt(r.ouro)}</b></span><span>Gemas <b>${num(r.gemas)}</b></span></div>
+    <div class="sheet-atual">Mercado <b>${sentido}</b>${ind == null ? '' : ` <em class="tag ${cor}">${ind > 0 ? '+' : ''}${num(ind, 1)}%</em>`} — preço da última hora contra a referência de cada coisa (média de 7 dias dos itens; mediana guardada das espécies), pesado pelo número de vendas.</div>
+    <table class="renda"><thead><tr><th>Coisa</th><th class="n">Vendas 1h</th><th class="n">Mediana 1h</th><th class="n">Referência</th><th class="n">Variação</th></tr></thead><tbody>${linhas}</tbody></table>
+    <p class="sheet-nota">Vendas guardadas: ${num(r.total)} desde ${r.desde ? quando(r.desde) : '—'} (o launcher acompanha enquanto está aberto e guarda 48 h). Transferências (preço 1 ou 2) ficam de fora.</p>`;
+}
+
+function chkContas(nome, lista) {
+  return live().map((p) => `<label class="p-conta"><input type="checkbox" data-contas="${nome}" data-idx="${p.idx}" ${lista[p.idx] ? 'checked' : ''}> ${escH(nomeConta(p))}</label>`).join('');
+}
+
+const ROTULO_LOG = { detectado: 'achou', agendado: 'agendou', tentou: 'pediu', sorteio: 'sorteio', ganhou: 'COMPROU', perdeu: 'perdeu', erro: 'erro', pulado: 'pulou', bola: 'pokébola' };
+function linhasLog(filtro) {
+  const ls = merc.log.filter(filtro).slice(-60).reverse();
+  if (!ls.length) return '<p class="sheet-nota">Nada registrado ainda.</p>';
+  return `<div class="p-log">${ls.map((e) => `<div class="p-log-l ${e.tipo}"><span>${hora(e.em)}</span><b>${ROTULO_LOG[e.tipo] || e.tipo}</b>${e.conta ? `<i>${escH(e.conta)}</i>` : ''}<span class="t">${e.item ? `<b>${escH(e.item)}</b> · ` : ''}${escH(e.texto || '')}</span></div>`).join('')}</div>`;
+}
+
+function abaSniper() {
+  const s = sniperCfg();
+  const n = (k, v, step = 1) => `<input type="number" min="0" step="${step}" data-sniper="${k}" value="${v}">`;
+  const ganhos = merc.log.filter((e) => e.tipo === 'ganhou');
+  return `
+    <label class="p-linha forte"><input type="checkbox" data-sniper="ligado" ${s.ligado ? 'checked' : ''}> Sniper ligado</label>
+    <div class="p-grupo">
+      <label class="p-linha"><input type="radio" name="sn-modo" data-sniper-modo="avisar" ${!s.comprar ? 'checked' : ''}> Só avisar (você compra na mão)</label>
+      <label class="p-linha"><input type="radio" name="sn-modo" data-sniper-modo="comprar" ${s.comprar ? 'checked' : ''}> Avisar e comprar sozinho</label>
+      <div class="p-sub">Contas que tentam comprar:</div><div class="p-contas">${chkContas('sniper', s.contas)}</div>
+    </div>
+    <div class="p-grupo">
+      <label class="p-linha"><input type="checkbox" data-sniper="pokemon" ${s.pokemon ? 'checked' : ''}> Pokémon</label>
+      <div class="p-regra">preço até ${n('pctNpc', s.pctNpc)}% do valor de venda ao NPC <small>(anúncio abaixo do NPC é quase sempre um zero a menos)</small></div>
+      <div class="p-regra">ou até ${n('pctMediana', s.pctMediana)}% da mediana da espécie, com ${n('minVendasEspecie', s.minVendasEspecie)}+ vendas vistas</div>
+      <label class="p-linha"><input type="checkbox" data-sniper="itens" ${s.itens ? 'checked' : ''}> Itens do RMT <small>(pedras de evolução ficam fora)</small></label>
+      <div class="p-regra">preço até ${n('pctItem', s.pctItem)}% da média de 7 dias, com ${n('minVendasItem', s.minVendasItem)}+ vendidos</div>
+    </div>
+    <div class="p-grupo">
+      <div class="p-regra">no máximo ${n('maxOuro', s.maxOuro, 1000000)} moedas por compra</div>
+      <label class="p-linha"><input type="checkbox" data-sniper="gemas" ${s.gemas ? 'checked' : ''}> Aceitar anúncios em Gemas, até ${n('maxGemas', s.maxGemas)} Gemas por compra</label>
+      <div class="p-regra">olhar o mercado a cada ${n('intervaloS', s.intervaloS)} s <small>(mínimo ${SNIPER_MIN_S}; todo anúncio fica 2 min travado depois de criado ou de mudar o preço, então nenhum escapa)</small></div>
+    </div>
+    <p class="sheet-nota">Como funciona: a conta observadora alterna os anúncios mais novos e os de menor preço, e lê o menor preço de todos os itens. Quando um anúncio passa nas regras, cada conta escolhida agenda o pedido de compra na própria página, no relógio do servidor: logo depois da trava de 2 min, com reforços dentro dos 3 s do sorteio do jogo (chance igual para todos). Automação no Mercado é permitida pelos Termos (seção 5) desde que não burle travas, limites de contas nem sobrecarregue o servidor: o launcher respeita a trava e o freio de envio. Anúncios visto: ${num(merc.status.anuncios)} · compras feitas: ${num(ganhos.length)}.</p>
+    <div class="sheet-sub">Registro</div>
+    ${linhasLog((e) => e.tipo !== 'bola')}
+    <button class="p-limpar" data-limpar="sniper">Limpar o registro</button>`;
+}
+
+function abaBolas() {
+  const b = bolaCfg();
+  const compraveis = merc.bolas.filter((x) => x.compravel && x.priceGold > 0).sort((x, y) => x.priceGold - y.priceGold);
+  const opcoes = compraveis.map((x) => `<option value="${x.id}" ${Number(b.bolaId) === x.id ? 'selected' : ''}>${escH(x.nome)} — ${fmt(x.priceGold)} moedas</option>`).join('');
+  const estoque = live().map((p) => `<span>${escH(nomeConta(p))}: <b>${p.jogo?.balls && b.bolaId ? num(Number(p.jogo.balls[b.bolaId]) || 0) : '—'}</b></span>`).join('');
+  return `
+    <label class="p-linha forte"><input type="checkbox" data-bola="ligado" ${b.ligado ? 'checked' : ''}> Comprar pokébolas sozinho</label>
+    <div class="p-grupo">
+      <div class="p-regra">Bola: <select data-bola="bolaId"><option value="">— escolha —</option>${opcoes}</select>${compraveis.length ? '' : ' <small>(entre em uma conta para carregar a lista)</small>'}</div>
+      <div class="p-regra">quando tiver menos de <input type="number" min="0" step="50" data-bola="minimo" value="${b.minimo}">, comprar <input type="number" min="1" step="50" data-bola="comprar" value="${b.comprar}"></div>
+      <div class="p-sub">Contas:</div><div class="p-contas">${chkContas('bola', b.contas)}</div>
+      <div class="sheet-ctx">${estoque}</div>
+    </div>
+    <p class="sheet-nota">Compra pelo Market do próprio jogo (moedas), conferindo o estoque a cada ciclo. Depois de comprar, espera 2 min antes de conferir de novo. Sem moedas suficientes, só avisa.</p>
+    <div class="sheet-sub">Registro</div>
+    ${linhasLog((e) => e.tipo === 'bola')}`;
+}
+
+function ligarFormulario(el) {
+  const s = sniperCfg(), b = bolaCfg();
+  const salvar = () => { save(); reprogramarCiclo(); };
+  $$('[data-cfg]', el).forEach((i) => (i.onchange = () => { cfg[i.dataset.cfg] = i.checked; salvar(); }));
+  $$('[data-sniper]', el).forEach((i) => (i.onchange = () => {
+    const k = i.dataset.sniper;
+    s[k] = i.type === 'checkbox' ? i.checked : Math.max(0, Number(i.value) || 0);
+    if (k === 'intervaloS') s[k] = Math.max(SNIPER_MIN_S, s[k]);
+    if (k === 'ligado' && s.ligado) { merc.vistos.clear(); merc.status.anuncios = 0; diag(`sniper ligado (${s.comprar ? 'comprando' : 'só avisando'})`); }
+    salvar(); pintarPainel();
+  }));
+  $$('[data-sniper-modo]', el).forEach((i) => (i.onchange = () => { s.comprar = i.dataset.sniperModo === 'comprar'; salvar(); pintarPainel(); }));
+  $$('[data-bola]', el).forEach((i) => (i.onchange = () => {
+    const k = i.dataset.bola;
+    b[k] = i.type === 'checkbox' ? i.checked : k === 'bolaId' ? (i.value ? Number(i.value) : null) : Math.max(0, Number(i.value) || 0);
+    salvar(); pintarPainel();
+  }));
+  $$('[data-contas]', el).forEach((i) => (i.onchange = () => { (i.dataset.contas === 'sniper' ? s : b).contas[Number(i.dataset.idx)] = i.checked; salvar(); }));
+  $$('[data-limpar]', el).forEach((bt) => (bt.onclick = () => { merc.log = merc.log.filter((e) => e.tipo === 'bola'); window.launcher.dadosSalvar('sniper', { log: merc.log }); pintarPainel(); }));
+}
+
+// ---------- início ----------
+let timerCiclo = null, timerSniper = null, ramTotalMb = 0, sniperRodando = false;
+function reprogramarCiclo() {
+  clearInterval(timerCiclo);
+  clearInterval(timerSniper);
+  const s = sniperCfg();
+  if (s.ligado || cfg.mercadoAcompanhar !== false || bolaCfg().ligado) {
+    timerCiclo = setInterval(() => cicloMercado().catch((e) => diag(`ciclo do mercado: ${e && e.message}`)), 30e3);
+  }
+  if (s.ligado) {
+    timerSniper = setInterval(() => {
+      if (sniperRodando) return; // uma volta por vez
+      sniperRodando = true;
+      cicloSniper().catch((e) => diag(`sniper: ${e && e.message}`)).finally(() => { sniperRodando = false; });
+    }, Math.max(SNIPER_MIN_S, s.intervaloS) * 1000);
+  }
+}
+
+async function iniciarMercado() {
+  try {
+    const m = await window.launcher.dadosLer('mercado');
+    if (m && Array.isArray(m.hist)) { for (const [k, v] of m.hist) merc.hist.set(k, v); Object.assign(merc.especies, m.especies || {}); }
+    const sn = await window.launcher.dadosLer('sniper');
+    if (sn && Array.isArray(sn.log)) merc.log = sn.log.slice(-LOG_MAX);
+  } catch {}
+  $('#btn-mercado').onclick = () => abrirPainel();
+  $('#btn-flutuante').onclick = alternarFlutuante;
+  window.launcher.onFlutuante((m) => { flutuanteAberto = !!m.aberto; $('#btn-flutuante').classList.toggle('on', flutuanteAberto); });
+  setInterval(() => { if (flutuanteAberto) window.launcher.flutuanteDados(dadosRelatorio()); }, 5000);
+  reprogramarCiclo();
+  setTimeout(() => cicloMercado().catch(() => {}), 20000);
+}

@@ -4,6 +4,27 @@ Todas as mudanças relevantes deste projeto ficam registradas aqui.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue o [SemVer](https://semver.org/lang/pt-BR/).
 As versões 0.x foram as etapas de desenvolvimento antes do lançamento público, todas em 2026-10-06.
 
+## [1.5.0] — 2026-12-17 · Mercado ao vivo, Sniper, Pokébolas automáticas e Relatório flutuante
+
+O jogo chegou à v1.555 e tirou um arquivo que o motor importava (`herdar-golpes-orre.mjs`): com isso o "Onde caçar?", a Caça shiny e o Gold → Gemas pararam de funcionar. Esta versão conserta isso e traz as ferramentas novas.
+
+### Corrigido
+- **Onde caçar? / Caça shiny / Gold → Gemas voltaram.** O motor carrega cada módulo do jogo separado: só os essenciais de cada função podem parar o cálculo, e um arquivo que o jogo remover vira um passo pulado (o diagnóstico registra qual). Motor na versão 6.
+- **Contas fechando sozinhas em PC mais fraco:** o limite de memória JavaScript por conta subiu de 1 GB para 2 GB (o jogo cresceu e contas batiam no teto e caíam).
+
+### Adicionado
+- **Mercado** (botão na barra): vendas da última hora (moedas e Gemas), mediana de cada item/espécie contra a referência (média de 7 dias do jogo para itens; mediana guardada para pokémon) e um **índice do mercado** (em alta / em baixa / estável). Uma conta consulta o histórico global de vendas do jogo 1 vez por minuto e as médias de 7 dias a cada 10 min; guarda 48 h.
+- **Sniper** (aba do Mercado, desligado por padrão): a cada 8 s (mínimo 5) a conta observadora alterna os anúncios de pokémon "mais recentes" e de "menor preço" (pega também anúncio antigo que teve o preço baixado) e lê o menor anúncio de todos os itens pelo resumo do RMT, buscando os vendedores só dos itens baratos; se uma página vier inteira de anúncios novos, pede a seguinte. Acha os preços errados — pokémon abaixo de X% do valor de venda ao NPC (o "zero a menos") ou da mediana da espécie, e itens abaixo de X% da média de 7 dias (pedras de evolução ficam fora). Modo "só avisar" ou "avisar e comprar": a compra é agendada DENTRO da página de cada conta escolhida, no relógio do servidor — 1º pedido 0,12 s depois da trava de 2 min do anúncio, reforços em +0,7 s e +1,5 s só se o jogo ainda não confirmou —, dentro dos 3 s do sorteio do jogo. Limite por compra em moedas e, se ligar, em Gemas. **Registro** de tudo: o que achou, quem pediu, quem entrou no sorteio, quem comprou e por quanto, e as recusas do servidor. Nunca compra das suas próprias contas.
+- **Pokébolas automáticas** (aba do Mercado): "quando tiver menos de X, comprar Y" da bola que você escolher, pelo Market do jogo, nas contas escolhidas; sem moedas, só avisa.
+- **Relatório flutuante** (botão ao lado do Mercado): uma janelinha por cima de tudo com cada conta — online, XP/h, XP da sessão, ouro/h, shinies vistos e capturados, drops raros e RAM — e uma faixa mini. Lembra a posição.
+- **Modo ULTRA por conta** (raio no card): liga o Modo ULTRA Economia do próprio jogo (o jogo vira uma caixa de texto, o mais leve que existe; a caça continua). O vigia de "XP parado" não age nessas contas.
+- **Registro de diagnóstico** (Ajustes → "Abrir o registro de diagnóstico"): cada recarga e cada queda de conta com o motivo e a memória do momento, em `diagnostico.log`.
+
+### Alterado
+- O coletor passa a guardar também os anúncios da vitrine, o histórico global, os eventos de compra/sorteio, a hora do servidor e o estoque de pokébolas.
+- Todo envio do launcher pelo socket do jogo passa por um freio (no máximo 6 mensagens a cada 3 s por conta), e a conta em que você estiver usando o mercado não é usada para consultas.
+- "Gold → Gemas" na barra virou só ícone (também está no troféu de cada conta).
+
 ## [1.4.1] — 2026-11-19 · Hotfix: Gold → Gemas sem as pedras de evolução
 
 ### Corrigido

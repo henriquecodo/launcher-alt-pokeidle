@@ -53,6 +53,11 @@ O **Launcher Alt: PokeIdle** junta tudo em **uma única janela**: cada conta rod
 | **Layout inteligente** | 2×2 com 4 contas, principal em destaque com 3, lado a lado com 2. Também há "lado a lado" e "empilhado". |
 | **Zoom automático** | O jogo se ajusta sozinho ao tamanho de cada card, com a HUD inteira visível. Dá para ajustar à mão por conta. |
 | **Onde caçar?** 🏆 | Um clique no troféu (ou em **Onde caçar** na barra) e o launcher simula o **seu** pokémon em campo contra cada hunt liberada, com as fórmulas de combate do próprio jogo: top 10 por XP/h, abates/h e risco. O ritmo de cada hunt é **medido de verdade** na sua conta depois de 10 min caçando nela. Não roda nada em segundo plano: o cálculo só acontece quando você abre o painel. |
+| **Mercado ao vivo** 📈 | Vendas da última hora, preço de cada item e espécie contra a referência (média de 7 dias do jogo; mediana das vendas guardadas) e um índice: mercado **em alta, em baixa ou estável**. Uma conta consulta o histórico global de vendas do jogo 1 vez por minuto. |
+| **Sniper** 🎯 | Desligado por padrão. Acha anúncios com preço errado — pokémon abaixo do valor de venda ao NPC ou muito abaixo da mediana da espécie, itens muito abaixo da média de 7 dias (pedras de evolução ficam fora) — e avisa ou compra: as contas que você escolher pedem a compra na janela do sorteio do jogo, logo depois da trava de 2 min do anúncio. Limite por compra e **registro** de cada tentativa e resultado. |
+| **Pokébolas automáticas** ⚾ | "Quando tiver menos de X, comprar Y", por conta, pelo Market do jogo. |
+| **Relatório flutuante** 🪟 | Uma janelinha por cima de tudo com o resumo de cada conta (XP/h, ouro/h, shinies, drops raros, RAM), que vira uma faixa mini no canto. |
+| **Modo ULTRA por conta** ⚡ | Um clique liga o Modo ULTRA Economia do próprio jogo naquela conta: o mais leve que existe, ideal para PC fraco. |
 | **Gold → Gemas** 💱 | Abriu o RMT em qualquer conta? Um clique em **Gold → Gemas** mostra qual item compensa comprar com moedas para vender por Gemas: preço de compra, preço de venda (anúncio atual e média paga em 7 dias), quanto você recebe já sem a taxa de 15% do jogo e quantas Gemas rende cada 1 milhão de moedas — com as unidades vendidas na semana, para não comprar o que ninguém compra. |
 | **Caça shiny** ✨ | A melhor hunt para capturar um shiny com o seu pokémon e a chance de conseguir em 1, 7 e 30 dias, com a Beast Ball e com a melhor bola que se compra com ouro — e o tempo médio com Capture Boost e Shiny Lure. Pelas regras do jogo: o shiny é sorteado em cada bola (uma por corpo), então vale matar rápido e caçar espécies de 1º estágio; na Outland o shiny não rola. |
 | **Outland & renda** 💎 | Quanto cada conta tira por dia em **Bronze Boss Tokens** e **fragmentos** (Chave, Shiny Stone, Bicicleta) na Outland mais rápida para o seu pokémon, com o seu tier e bônus de loot — em Gemas (já sem a taxa do Mercado), em USDT e em dias até o saque mínimo. Os preços vêm do **Mercado da Comunidade**: abriu o mercado em qualquer conta, o launcher guarda o menor anúncio. Avisa quando você já libera um tier melhor. |
@@ -67,6 +72,7 @@ O **Launcher Alt: PokeIdle** junta tudo em **uma única janela**: cada conta rod
 | **Modo otimizado e Night Mode** | Ficam sempre ligados em todas as contas (pode desligar nos Ajustes). |
 | **Modo Economia (sem cena)** | Um clique na folha liga ou desliga a cena daquela conta usando os **próprios botões do jogo** — ou em todas de uma vez, pelo menu Automações. Sem cena, o jogo para de desenhar, solta o mapa da memória e o servidor deixa de mandar o campo: a caça continua e o consumo cai bastante. Ideal para alts. |
 | **Monitor de memória** | RAM total e por conta, com reinício automático opcional de uma conta que passar do limite. |
+| **Registro de diagnóstico** | Cada recarga e queda de conta com o motivo e a memória do momento, num arquivo que você pode mandar para quem for ajudar (Ajustes → "Abrir o registro de diagnóstico"). |
 | **Bloqueio de rastreadores** | Corta os scripts de anúncio/analytics (Google Analytics, Tag Manager, Pixel do Facebook): menos RAM e mais privacidade. O aviso de cookies do jogo é respondido com "Recusar" (só se você ainda não escolheu), e a faixa deixa de cobrir o rodapé. |
 | **Mudo de verdade** | Conta no mudo desliga o som dentro do jogo, que deixa de tocar e decodificar áudio. |
 | **Foco** | Expanda uma conta para a janela inteira; as outras continuam farmando. |
@@ -82,6 +88,15 @@ O **Launcher Alt: PokeIdle** junta tudo em **uma única janela**: cada conta rod
 O launcher nasceu de uma ideia simples — *"e se as 4 contas coubessem numa janela só?"* — e foi lapidado versão a versão, testado de verdade no farm, até chegar à 1.0. Cada etapa:
 
 <details open>
+<summary><b>🎯 1.5 — Mercado ao vivo, Sniper e Relatório flutuante</b> · jogo v1.555</summary>
+
+<br>
+
+- **Tudo voltou:** o jogo removeu um arquivo que o motor importava e o "Onde caçar?", a Caça shiny e o Gold → Gemas pararam; agora cada módulo do jogo é opcional, e um arquivo a menos não derruba mais nada.
+- **Mercado ao vivo, Sniper e Pokébolas automáticas** num painel novo; **Relatório flutuante**; **Modo ULTRA** por conta; **registro de diagnóstico**; e o dobro de memória por conta para não fechar em PC fraco.
+</details>
+
+<details>
 <summary><b>💱 1.4 — Gold → Gemas e a Outland nova</b> · jogo v1.443</summary>
 
 <br>
@@ -254,7 +269,7 @@ Os executáveis das releases são gerados pelo [GitHub Actions](.github/workflow
 - **100% local.** Não existe servidor do launcher. Sem telemetria, sem analytics, sem anúncios. O launcher não se atualiza sozinho e não baixa nada.
 - **O launcher não tem servidor próprio.** Quem acessa a internet é a página do jogo dentro de cada card — exatamente o que aconteceria no seu navegador.
 - **Sua senha nunca passa pelo launcher.** Você digita o login direto na página oficial do jogo. O código não lê campos de e-mail ou senha, e não guarda credenciais.
-- **Código aberto e pequeno.** São cerca de 2.100 linhas em HTML/CSS/JavaScript puro, sem frameworks e **sem nenhuma dependência em tempo de execução** além do próprio Electron.
+- **Código aberto e pequeno.** São cerca de 3.300 linhas em HTML/CSS/JavaScript puro, sem frameworks e **sem nenhuma dependência em tempo de execução** além do próprio Electron.
 
 ### Com o que o launcher conversa
 
@@ -302,9 +317,15 @@ Esses dados vão apenas da página para a interface do launcher, na sua máquina
 | Recarrega a conta | Quando o captcha falha ou a sessão precisa ser devolvida (no máximo 3 vezes a cada 5 min); quando o XP fica parado por 15 min ou na atualização preventiva (esses dois só se você não mexeu na conta nos últimos 10 min); e se passar do limite de RAM escolhido |
 | Clica nas caixas de automação do próprio jogo | Só quando você liga/desliga uma automação, ou ao logar, para reaplicar o que você escolheu |
 | Clica nos botões de aba (Mapa, Market...) | Só quando você usa "Ir para" |
-| Roda o motor "Onde caçar?" ([`src/game/hunt-engine.js`](src/game/hunt-engine.js)), que importa os módulos de regras do jogo (`pokeidle.io/shared/*.mjs`) e o catálogo de espécies | Só quando você abre o painel; o catálogo sai da memória 3 min depois |
+| Roda o motor "Onde caçar?" ([`src/game/hunt-engine.js`](src/game/hunt-engine.js)), que importa os módulos de regras do jogo (`pokeidle.io/shared/*.mjs`) e o catálogo de espécies | Só quando você abre o painel (e, com o Sniper ligado, para o valor de venda ao NPC); o catálogo sai da memória 3 min depois |
+| **Envia pedidos ao servidor pelo socket do próprio jogo**: `market.historicoGlobal` (1 por minuto) e `market.medias` (a cada 10 min) | Com "Acompanhar o mercado" ligado (padrão; desliga no painel Mercado), numa conta só — nunca na conta em que você estiver usando o mercado |
+| Envia `market.listar` (mais recentes / menor preço), `market.itens` (resumo) e `market.item` (vendedores de um item barato) e, no modo de compra, `market.comprar` com o preço e a moeda do anúncio | Só com o **Sniper** ligado, no intervalo que você escolher (padrão 8 s, mínimo 5); a compra só nas contas escolhidas e dentro do seu limite |
+| Envia `shop.buy` de pokébolas | Só com **Pokébolas automáticas** ligado, quando o estoque fica abaixo do que você definiu (no máximo 1 compra a cada 2 min por conta) |
+| Grava `cfg-ultra` (o Modo ULTRA do jogo) e recarrega a conta | Só quando você clica no raio do card |
 
-O launcher **não** joga por você: ele só aciona opções que já existem na interface do jogo.
+O launcher **não** joga por você nas hunts: ele aciona opções que já existem no jogo e, só quando você liga, faz as mesmas consultas e compras que você faria no Mercado e no Market. Todo envio passa por um freio (no máximo 6 mensagens a cada 3 s por conta).
+
+> **Regras do jogo.** Os Termos do Pokéidle (seção 5) permitem automação no jogo e no Mercado, desde que ela não explore falhas, não burle limites (no máximo 4 contas por pessoa e por rede) nem as travas e retenções do Mercado, e não sobrecarregue o servidor. O Sniper respeita a trava de 2 min dos anúncios e entra no sorteio do jogo como qualquer jogador. Use no máximo 4 contas, e a responsabilidade pelo uso é sua.
 
 ### Como o código é protegido
 
@@ -314,7 +335,8 @@ Seguindo o [checklist de segurança do Electron](https://www.electronjs.org/docs
 - Todo `<webview>` é validado pelo processo principal (`will-attach-webview`): só é criado se for o jogo (`https://pokeidle.io`, em uma das 4 partições de conta), sempre com o preload do launcher, e fica travado no Pokéidle.
 - A interface do launcher não navega nem abre janelas; uma **Content-Security-Policy** restritiva (`default-src 'none'`) bloqueia scripts e conteúdos externos.
 - Permissões sensíveis (câmera, microfone, localização, notificações etc.) são **negadas**; só tela cheia e cópia para a área de transferência são permitidas.
-- A ponte entre interface e sistema expõe só **7 canais IPC**: carregar/salvar configuração, abrir link https no navegador, ler uso de memória, ler preferências do jogo, ler o código do motor "Onde caçar?" (um arquivo do próprio launcher) e ligar/desligar o "não deixar o PC dormir".
+- A ponte entre interface e sistema expõe só **13 canais IPC**: carregar/salvar configuração, abrir link https no navegador, ler uso de memória, ler preferências do jogo, ler o código do motor "Onde caçar?" (um arquivo do próprio launcher), ligar/desligar o "não deixar o PC dormir", escrever/abrir o diagnóstico, ler/gravar os dados do mercado e do sniper (dois arquivos com nome fixo) e abrir/alimentar/controlar o relatório flutuante.
+- O relatório flutuante é uma janela à parte, com sandbox, sem acesso ao jogo: só recebe os números que a interface manda.
 - Apenas uma instância do launcher roda por vez.
 
 **Sobre o user-agent:** com a identificação padrão do Electron, o captcha da Cloudflare recusa o login. Por isso cada conta se apresenta como um Chrome comum da mesma versão do Chromium embutido. Isso é feito às claras em [`src/main.js`](src/main.js).
@@ -325,7 +347,9 @@ Tudo em `%APPDATA%\launcher-alt-pokeidle\`:
 
 | Caminho | Conteúdo |
 |---|---|
-| `launcher-config.json` | Nomes dos cards, zoom, quantidade de contas, automações escolhidas, ajustes, ritmo/drops medidos por hunt e os últimos preços do Mercado |
+| `launcher-config.json` | Nomes dos cards, zoom, quantidade de contas, automações escolhidas, ajustes (incluindo Sniper e Pokébolas), ritmo/drops medidos por hunt e os últimos preços do Mercado |
+| `mercado.json` · `sniper.json` | As vendas do histórico global guardadas (48 h) e o registro do Sniper e das Pokébolas |
+| `diagnostico.log` · `flutuante.json` | O registro de diagnóstico (até 1 MB, depois vira `.old`) e a posição do relatório flutuante |
 | `Partitions\conta1` … `conta4` | Sessão de cada conta (cookies e dados do site, incluindo o token de login que o próprio jogo guarda e a cópia de segurança dele), igual a um perfil de navegador |
 
 > O token de login fica no seu disco, como acontece em qualquer navegador com "manter conectado". Quem tiver acesso à sua conta do Windows poderia usá-lo. Em um PC compartilhado, desligue **Manter contas logadas** nos Ajustes ou clique em **Sair** no jogo ao terminar.
@@ -372,7 +396,7 @@ flowchart LR
   end
   GAME(["🌐 pokeidle.io"])
 
-  UI <-- "IPC (7 canais)" --> MAIN
+  UI <-- "IPC (13 canais)" --> MAIN
   MAIN --- CFG
   UI -- "webview" --> CARDS
   CARDS -- "estado: XP, nick, automações, cena" --> UI
@@ -383,8 +407,10 @@ flowchart LR
 |---|---|
 | [`src/main.js`](src/main.js) | Processo principal: janela, sessões isoladas, regras de segurança, configuração, medição de RAM e economia de recursos |
 | [`src/game/hunt-engine.js`](src/game/hunt-engine.js) | Motor "Onde caçar?": roda dentro da conta só quando você abre o painel, importa as regras do jogo e simula o seu pokémon em cada hunt |
+| [`src/renderer/mercado.js`](src/renderer/mercado.js) | Mercado ao vivo, Sniper, Pokébolas automáticas e os números do relatório flutuante |
+| [`src/renderer/flutuante.html`](src/renderer/flutuante.html) · [`flutuante.js`](src/renderer/flutuante.js) · [`src/preload/float-preload.js`](src/preload/float-preload.js) | A janela do relatório flutuante |
 | [`src/renderer/onde-cacar.js`](src/renderer/onde-cacar.js) | Painel "Onde caçar?" e "Outland & renda": mede o ritmo real, guarda os preços do Mercado e mostra o resultado |
-| [`src/preload/ui-preload.js`](src/preload/ui-preload.js) | Ponte mínima (7 funções) entre a interface e o processo principal |
+| [`src/preload/ui-preload.js`](src/preload/ui-preload.js) | Ponte mínima (13 funções) entre a interface e o processo principal |
 | [`src/preload/game-preload.js`](src/preload/game-preload.js) | Roda dentro de cada conta: aplica preferências do jogo, 30 FPS, mantém a conta logada, recupera o captcha, escuta os dados do jogo para o "Onde caçar?" e informa XP, nick, nível, automações, cena, sessão e preços do Mercado |
 | [`src/renderer/renderer.js`](src/renderer/renderer.js) | Interface: cards, XP/h, automações, cena, "Ir para", zoom automático, RAM, saúde das contas e ajustes |
 | [`src/renderer/index.html`](src/renderer/index.html) · [`style.css`](src/renderer/style.css) | Estrutura e visual |
@@ -404,6 +430,20 @@ flowchart LR
 - Renda/dia = abates/h × 24 × chance × preço (o menor entre o anúncio atual e a média de 7 dias no RMT), já sem a taxa de 15% da venda de item por Gemas. Em USDT pelo valor de saque do jogo (1 Gema = 0,009 USDT).
 - Os fragmentos são raríssimos: o grosso da renda costuma vir dos Boss Tokens, e o painel mostra quantos dias leva para cair um fragmento. É estimativa, não renda garantida — o painel também mostra o que caiu de verdade em cada hunt.
 - **Para render mais:** a Outland mais rápida para o seu pokémon (o painel ordena por abates/h), o tier mais alto que o seu nível libera (troque no Mapa) e todas as contas farmando.
+
+### Sniper
+
+1. A conta observadora (de preferência uma alt, nunca a que você estiver usando no mercado) pede a cada N segundos (padrão 8, mínimo 5) os anúncios de pokémon, alternando "mais recentes" e "menor preço" (este pega também anúncio antigo que teve o preço baixado), e o resumo do RMT (o menor anúncio de cada item); dos itens que já passam na regra, busca os vendedores. Se uma página vier inteira de anúncios novos, pede a seguinte na próxima volta.
+   - **Nenhum anúncio escapa entre uma volta e outra:** todo anúncio fica 2 min travado depois de criado ou de mudar o preço, e o launcher o vê com mais de 1 min e meio de folga.
+2. Cada anúncio novo é comparado com a referência: **pokémon** — o valor de venda ao NPC calculado pela função do próprio jogo (`precoVendaDoPokemon`; anunciar abaixo disso é perder para o NPC, quase sempre um zero a menos) ou a mediana das vendas guardadas da espécie (mesma moeda e mesmo shiny, com N+ vendas); **itens** — a média de 7 dias que o jogo publica (com N+ unidades vendidas). Pedras de evolução ficam fora.
+3. Achou: registra e avisa. No modo de compra, se o total couber no seu limite, a compra é agendada **dentro da página de cada conta escolhida**, no relógio do servidor: 1º pedido 0,12 s depois do fim da trava (`compravelEm`), mais 0,25 s por conta, e reforços em +0,7 s e +1,5 s só se o jogo ainda não confirmou — tudo nos 3 primeiros segundos, a janela do sorteio do jogo. Se a trava já passou, pede na hora.
+4. O resultado vem dos eventos do jogo (`marketComprado`, `mktSorteio` com `ok`/`perdeu`) e das recusas do servidor, e vai para o registro.
+
+### Mercado ao vivo
+
+- O histórico global de vendas do jogo é lido 1 vez por minuto e guardado por 48 h; transferências (preço 1 ou 2) ficam de fora.
+- Por item e por espécie: vendas e mediana do preço unitário na última hora, contra a referência (média de 7 dias do jogo para itens; mediana das vendas guardadas antes da última hora para espécies, com 8+ vendas).
+- **Índice do mercado** = média geométrica das razões "mediana da última hora ÷ referência", pesada pelo número de vendas: acima de +5% é alta, abaixo de −5% é baixa.
 
 ### Gold → Gemas (RMT)
 
@@ -439,7 +479,8 @@ Rodar quatro jogos ao mesmo tempo pesa. O launcher atua em várias frentes:
 
 - **Contas desligadas não existem:** reduzir de 4 para 3 contas encerra o processo da 4ª e libera a memória na hora.
 - **Abertura escalonada:** as contas abrem uma a cada 3 s, evitando o pico de tudo carregando junto.
-- **Chromium em modo econômico** (`enable-low-end-device-mode`) e limite de heap JavaScript de 1 GB por conta.
+- **Chromium em modo econômico** (`enable-low-end-device-mode`) e limite de heap JavaScript de 2 GB por conta (era 1 GB; com o jogo maior, contas batiam no teto e caíam).
+- **Modo ULTRA por conta:** o modo mais leve do próprio jogo, um clique no raio do card.
 - **Modo otimizado** sempre ligado e **Modo Economia** (sem cena) por conta ou em todas de uma vez — o maior corte de memória que existe: o jogo para de desenhar, solta o mapa e os sprites e o servidor para de mandar o campo.
 - **Animação a 30 FPS:** a cena é desenhada na metade dos quadros. Como o jogo move tudo pelo tempo entre quadros, a caça não muda.
 - **Atualização preventiva** a cada 6 h (padrão), devolvendo a memória que a página acumula com o tempo.

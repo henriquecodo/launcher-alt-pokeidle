@@ -64,7 +64,9 @@
     </div>
     <button class="tbtn" id="btn-reload-all" data-tip="Recarrega todas as contas. Login e automações são mantidos."><i data-icon="reload"></i><span>Atualizar</span></button>
     <button class="tbtn" id="btn-mute-all" data-tip="Liga/desliga o som de todas as contas"><i data-icon="volume"></i><span>Som</span></button>
-    <button class="tbtn" id="btn-rmt" data-tip="Gold → Gemas: abra o RMT em uma conta e veja qual item comprar com moedas para vender por Gemas, já com as taxas"><i data-icon="trend"></i><span>Gold → Gemas</span></button>
+    <button class="tbtn" id="btn-mercado" data-tip="Mercado: vendas da última hora, mercado em alta ou baixa, Sniper e pokébolas automáticas"><i data-icon="activity"></i><span>Mercado</span></button>
+    <button class="tbtn icon-only" id="btn-flutuante" data-tip="Relatório flutuante: uma janelinha por cima de tudo com o resumo das contas"><i data-icon="pip"></i></button>
+    <button class="tbtn icon-only" id="btn-rmt" data-tip="Gold → Gemas: abra o RMT em uma conta e veja qual item comprar com moedas para vender por Gemas, já com as taxas"><i data-icon="trend"></i></button>
     <button class="tbtn accent" id="btn-guide" data-tip="Onde caçar? Melhores hunts e renda da Outland da conta em foco (ou da primeira online)"><i data-icon="trophy"></i><span>Onde caçar</span></button>
     <div class="pop-host">
       <button class="tbtn icon-only" data-pop="pop-cfg" data-tip="Ajustes"><i data-icon="sliders"></i></button>
@@ -90,7 +92,7 @@
           <label class="item"><div><b>Vigiar a conexão</b><small>Se uma conta perder a conexão com o servidor, reconecta (e recarrega se preciso). Também destrava XP parado por 15 min</small></div><input type="checkbox" id="cfg-watch" class="switch"></label>
           <label class="item"><div><b>Animação a 30 FPS</b><small>Metade do esforço para desenhar a cena; a caça não muda</small></div><input type="checkbox" id="cfg-fps" class="switch"></label>
         </div>
-        <div class="pop-foot">Modo otimizado, Night Mode e 30 FPS valem após atualizar as contas; bloqueio de rastreadores, ao reabrir o launcher.</div>
+        <div class="pop-foot">Modo otimizado, Night Mode e 30 FPS valem após atualizar as contas; bloqueio de rastreadores, ao reabrir o launcher. · <a href="#" id="diag-abrir">Abrir o registro de diagnóstico</a> (por que uma conta fechou ou recarregou)</div>
       </div>
     </div>
   </nav>
@@ -98,6 +100,7 @@
 </header>
 
 <main id="grid"></main>
+<aside id="painel"></aside>
 <div id="toast"></div>
 <template id="panel-tpl">
   <section class="card">
@@ -117,6 +120,7 @@
       <div class="autos"></div>
       <div class="ctrls">
         <button class="ibtn hunts" data-tip="Onde caçar? Melhores hunts para o pokémon em campo e renda da Outland"><i data-icon="trophy"></i></button>
+        <button class="ibtn ultra" data-tip="Modo ULTRA Economia do jogo: tudo vira uma caixa de texto — o mais leve que existe, a caça continua. Recarrega a conta."><i data-icon="zap"></i></button>
         <button class="ibtn eco" data-tip="Modo Economia: o jogo não desenha o mapa (bem menos RAM/CPU). A caça continua."><i data-icon="leaf"></i></button>
         <button class="ibtn mute" data-tip="Som desta conta"><i data-icon="volume"></i></button>
         <div class="stepper">
@@ -134,6 +138,6 @@
   </section>
 </template>
 
-<script src="icons.js"></script><script src="renderer.js"></script><script src="onde-cacar.js"></script>
+<script src="icons.js"></script><script src="renderer.js"></script><script src="onde-cacar.js"></script><script src="mercado.js"></script>
 </body>
 </html>

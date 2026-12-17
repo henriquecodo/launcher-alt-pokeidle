@@ -31,7 +31,8 @@ webFrame.executeJavaScript(`(() => {
     const SYM = Symbol.for('launcher.jogo');
     const fonte = { welcome: null, eu: null, pokemons: new Map() };
     Object.defineProperty(window, SYM, { value: fonte });
-    const CAMPOS_EU = ['nick', 'level', 'activeId', 'huntSlug', 'outlandTier', 'loja', 'guildBonusPct', 'diaSazonal', 'evento'];
+    const CAMPOS_EU = ['nick', 'level', 'activeId', 'huntSlug', 'outlandTier', 'loja', 'guildBonusPct', 'diaSazonal', 'evento', 'balls', 'gold', 'id'];
+    fonte.desvio = 0; // relógio: agora do servidor = Date.now() - desvio
     const pk = (p) => ({ id: p.id, speciesId: p.speciesId, nome: p.nome, level: p.level, stats: p.stats, ivs: p.ivs, tipos: p.tipos });
     const marcar = () => {
       const h = document.documentElement;
@@ -43,6 +44,7 @@ webFrame.executeJavaScript(`(() => {
       if (e.cheio || !fonte.eu) { fonte.eu = {}; fonte.pokemons = new Map(); }
       for (const k of CAMPOS_EU) if (k in e) fonte.eu[k] = e[k];
       if ('guild' in e) fonte.eu.guild = e.guild ? { boostAte: e.guild.boostAte } : null;
+      if (e.servidorAgora) fonte.desvio = Date.now() - e.servidorAgora;
       for (const p of e.pokemons || []) fonte.pokemons.set(p.id, pk(p));
       for (const p of e.pkMud || []) fonte.pokemons.set(p.id, pk(p));
       for (const x of e.pkFora || []) fonte.pokemons.delete(typeof x === 'object' && x ? x.id : x);
@@ -68,22 +70,97 @@ webFrame.executeJavaScript(`(() => {
     // RMT aberto: o servidor manda, por item, o menor anúncio em moedas e em Gemas (resumo) e a média
     // paga nos últimos 7 dias com as unidades vendidas (medias). Junta o que chegar (cada categoria
     // vem num pedido) e marca a hora, para o launcher saber que há preços novos.
-    fonte.mercado = { resumo: {}, medias: {}, em: 0 };
+    // Também guarda a última vitrine de anúncios (por tipo), o histórico global de vendas e os eventos
+    // de compra e de sorteio — o "Gold → Gemas", o acompanhamento do mercado e o sniper leem daqui.
+    fonte.mercado = { resumo: {}, medias: {}, em: 0, mediasEm: 0, resumoEm: 0, vitrine: {}, itemLinhas: {}, hist: [], histEm: 0 };
+    let itensDoLauncherEm = 0; // o launcher pediu market.itens: não é você abrindo o RMT
+    fonte.eventos = [];
+    const chavesHist = new Set();
+    function guardarEvento(e) {
+      fonte.eventos.push(Object.assign({ em: Date.now() }, e));
+      if (fonte.eventos.length > 80) fonte.eventos.splice(0, fonte.eventos.length - 80);
+    }
     function aoMercado(m) {
       const merc = fonte.mercado;
-      if (m.aba === 'itens' && m.resumo) Object.assign(merc.resumo, m.resumo);
-      if ((m.aba === 'itens' || m.aba === 'medias') && m.medias) Object.assign(merc.medias, m.medias);
-      else if (m.aba !== 'itens') return;
+      // Vendedores de um item (pedido pelo sniper ou por você): os anúncios, com id, preço e trava.
+      if (m.aba === 'item' && Array.isArray(m.linhas)) {
+        merc.itemLinhas[m.itemId + ':' + (m.moeda || 'gold')] = { em: Date.now(), itemId: m.itemId, moeda: m.moeda || 'gold', linhas: m.linhas };
+        return;
+      }
+      if (m.aba === 'vitrine' && Array.isArray(m.linhas)) {
+        const tipo = m.tipoPedido || (m.linhas[0] && m.linhas[0].tipo) || 'pokemon';
+        merc.vitrine[tipo] = { em: Date.now(), linhas: m.linhas };
+        return;
+      }
+      if (m.aba === 'historicoGlobal' && Array.isArray(m.linhas)) {
+        for (const l of m.linhas) {
+          const k = [l.id, l.em, l.bruto, l.comprador].join('|');
+          if (chavesHist.has(k)) continue;
+          chavesHist.add(k);
+          merc.hist.push(l);
+        }
+        if (merc.hist.length > 3000) { merc.hist.splice(0, merc.hist.length - 3000); }
+        if (chavesHist.size > 6000) chavesHist.clear();
+        merc.histEm = Date.now();
+        return;
+      }
+      // Médias de 7 dias de todos os itens (pedidas pelo acompanhamento do mercado): só guarda.
+      if (m.aba === 'medias' && m.medias) { Object.assign(merc.medias, m.medias); merc.mediasEm = Date.now(); return; }
+      if (m.aba !== 'itens') return;
+      if (m.resumo) Object.assign(merc.resumo, m.resumo);
+      if (m.medias) Object.assign(merc.medias, m.medias);
+      merc.resumoEm = Date.now();
+      if (Date.now() - itensDoLauncherEm < 8000) return; // resposta ao sniper: não conta como "RMT aberto"
       merc.em = Date.now();
       if (document.documentElement) document.documentElement.dataset.lMercado = String(merc.em);
     }
+    // Compra agendada NA PÁGINA, no relógio do servidor: 1º pedido logo depois do fim da trava do anúncio
+    // (compravelEm) e reforços em +0,7 s e +1,5 s só se o jogo ainda não confirmou (entrou no sorteio ou
+    // comprou) — tudo dentro dos 3 s do sorteio do jogo. Sem depender do atraso entre o launcher e a conta.
+    fonte.agendarCompra = function (msg, liberaServidor, atrasoMs) {
+      const id = Number(msg.id);
+      const confirmado = () => fonte.eventos.some((e) => Number(e.id) === id && (e.k === 'marketComprado' || e.k === 'marketCompradoLote' || (e.k === 'mktSorteio' && (e.fase === 'entrou' || e.fase === 'fim'))));
+      const base = Number(liberaServidor) || 0;
+      [0, 700, 1500].forEach((extra, i) => {
+        const espera = Math.max(0, base + (fonte.desvio || 0) + (Number(atrasoMs) || 0) + extra - Date.now());
+        setTimeout(() => {
+          if (i && confirmado()) return;
+          const ok = fonte.enviar(msg);
+          guardarEvento({ k: 'launcherPedido', id: id, tentativa: i + 1, ok: ok });
+        }, espera);
+      });
+      return true;
+    };
     const Original = window.WebSocket;
     let atual = null;
+    // Envio do launcher pelo MESMO socket do jogo, com freio (no máximo 6 mensagens a cada 3 s), para
+    // nunca sobrecarregar o servidor. Só o launcher chama, e só quando você liga uma função dele.
+    let proprio = false;
+    const enviados = [];
+    fonte.usuarioMercadoEm = 0;
+    fonte.enviar = function (msg) {
+      if (!atual || atual.readyState !== 1) return false;
+      const n = Date.now();
+      while (enviados.length && n - enviados[0] > 3000) enviados.shift();
+      if (enviados.length >= 6) return false;
+      enviados.push(n);
+      if (msg && msg.t === 'market.itens') itensDoLauncherEm = n;
+      proprio = true;
+      try { atual.send(JSON.stringify(msg)); } finally { proprio = false; }
+      return true;
+    };
     function Observado(...args) {
       const ws = new Original(...args);
       try {
         if (new URL(String(args[0]), location.href).host === location.host) {
           atual = ws;
+          // Percebe quando VOCÊ está usando o mercado nesta conta (o jogo pediu algo do market):
+          // o launcher não faz pedidos de mercado por ela nessa hora, para não mexer na sua tela.
+          const envio = ws.send;
+          ws.send = function (d) {
+            if (!proprio && typeof d === 'string' && d.indexOf('"t":"market') >= 0) fonte.usuarioMercadoEm = Date.now();
+            return envio.call(ws, d);
+          };
           const h = () => document.documentElement;
           ws.addEventListener('open', () => { if (ws === atual && h()) { h().dataset.lws = Date.now(); h().dataset.lwsOpen = '1'; } });
           ws.addEventListener('message', (ev) => {
@@ -95,6 +172,16 @@ webFrame.executeJavaScript(`(() => {
               if (cab.indexOf('"t":"welcome"') >= 0) aoWelcome(JSON.parse(ev.data));
               else if (cab.indexOf('"t":"estado"') >= 0) { const m = JSON.parse(ev.data); if (m.estado) aplicarEstado(m.estado); }
               else if (cab.indexOf('"t":"market"') >= 0) aoMercado(JSON.parse(ev.data));
+              else if (cab.indexOf('"t":"batalha"') >= 0 && (ev.data.indexOf('"k":"market') >= 0 || ev.data.indexOf('"k":"mktSorteio"') >= 0)) {
+                for (const e of JSON.parse(ev.data).ev || []) {
+                  if (e && (e.k === 'mktSorteio' || String(e.k).indexOf('market') === 0)) {
+                    guardarEvento({ k: e.k, id: e.id, fase: e.fase, ok: e.ok, perdeu: e.perdeu, msg: e.msg, descricao: e.descricao, sorteio: e.sorteio, total: e.total, qtd: e.qtd, itemId: e.itemId });
+                  }
+                }
+              } else if (cab.indexOf('"t":"erro"') >= 0) {
+                const m = JSON.parse(ev.data);
+                guardarEvento({ k: 'erro', msg: m.msg || m.codigo || m.erro, acao: m.acao, id: m.id });
+              }
             } catch (err) {}
           });
           ws.addEventListener('close', () => { if (ws === atual && h()) h().dataset.lwsOpen = '0'; });
@@ -250,7 +337,7 @@ function lerSessao() {
     if (!s) return null;
     return { abates: s.abates | 0, ms: s.ms | 0, xpTreinador: s.xpTreinador || 0, gold: s.gold || 0,
       bossTokens: s.bossTokens | 0, fragChave: s.fragChave | 0, fragShiny: s.fragShiny | 0, fragBicicleta: s.fragBicicleta | 0,
-      ossoSacrificio: s.ossoSacrificio | 0 };
+      ossoSacrificio: s.ossoSacrificio | 0, shinies: s.shinies | 0, shiniesVistos: s.shiniesVistos | 0, capturas: s.capturas | 0 };
   } catch { return null; }
 }
 
@@ -284,6 +371,7 @@ function snapshot() {
     tomada: !!(document.getElementById('sessao-tomada') && document.getElementById('sessao-tomada').offsetParent !== null), // conta aberta em outro lugar
     hunt: document.documentElement.dataset.lHunt || null,
     sessao: loggedIn ? lerSessao() : null,
+    ultra: (() => { try { return localStorage.getItem('cfg-ultra') === '1'; } catch { return false; } })(), // Modo ULTRA Economia do jogo
     mercadoEm: +document.documentElement.dataset.lMercado || null, // hora dos últimos preços do RMT que o jogo recebeu
   };
 }
