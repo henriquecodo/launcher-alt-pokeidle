@@ -19,7 +19,7 @@ const MEDIAS_CADA_MS = 10 * 60e3;
 const HIST_CADA_MS = 60e3;
 const LOG_MAX = 300;
 
-const SNIPER_PADRAO = { ligado: false, comprar: false, contas: [true, true, true, true], pokemon: true, itens: true, pctNpc: 50, pctMediana: 25, minVendasEspecie: 8,
+const SNIPER_PADRAO = { ligado: false, comprar: false, contas: [true, true, true, true], pokemon: true, itens: true, maxPokemon: 5_000_000, pctMediana: 25, minVendasEspecie: 8,
   pctItem: 35, minVendasItem: 5, maxOuro: 20_000_000, gemas: false, maxGemas: 50, intervaloS: 8 };
 const SNIPER_MIN_S = 5; // a trava de 2 min dos anúncios dá folga; abaixo disso só pesaria no servidor
 const BOLA_PADRAO = { ligado: false, bolaId: null, minimo: 300, comprar: 500, contas: [true, true, true, true] };
@@ -293,19 +293,14 @@ async function avaliarVitrine(obs, vitrine) {
   }
   if (merc.vistos.size > 20000) merc.vistos = new Set([...merc.vistos].slice(-5000));
   if (!novos.length) return;
-  // Pokémon novos: nomes e valor de venda ao NPC pelo motor (na conta observadora).
+  // Pokémon novos: só o nome da espécie (pelo motor, na conta observadora) para o registro.
   const pokes = novos.filter((a) => a.tipo === 'pokemon' && a.ficha);
-  let npc = {};
   if (pokes.length && s.pokemon) {
     for (const a of pokes) if (a.ficha.speciesId && !merc.especies[a.ficha.speciesId]) (merc.especiesPedir ||= new Set()).add(a.ficha.speciesId);
-    await garantirMotor(obs);
-    const fichas = pokes.map((a) => ({ id: a.id, speciesId: a.ficha.speciesId, especieOrigem: a.ficha.especieOrigem, level: a.ficha.level, quality: a.ficha.quality, shiny: !!a.ficha.shiny }));
-    const bruto = await js(obs, `window.__launcherHunt.valorNpc(${JSON.stringify(fichas)}).then((r) => JSON.stringify(r)).catch(() => '{}')`);
-    try { npc = JSON.parse(bruto) || {}; } catch {}
     if (merc.especiesPedir?.size) await buscarNomesEspecies(obs);
   }
   for (const a of novos) {
-    const ok = a.tipo === 'pokemon' ? (s.pokemon ? avaliarPokemon(a, npc[a.id]) : null) : (s.itens ? avaliarItem(a) : null);
+    const ok = a.tipo === 'pokemon' ? (s.pokemon ? avaliarPokemon(a) : null) : (s.itens ? avaliarItem(a) : null);
     if (ok) oportunidade(a, ok);
   }
 }
@@ -323,15 +318,25 @@ function avaliarItem(a) {
   return { nome, ref: md.media, refTxt: `média 7 dias (${num(md.unidades)} vendidos)`, pct: (preco / md.media) * 100 };
 }
 
-function avaliarPokemon(a, valorNpc) {
+/** A mediana do preço de pokémon em moedas (sem shiny) nas vendas guardadas: o "piso" do mercado hoje. */
+function medianaPokemonOuro() {
+  const xs = [];
+  for (const v of merc.hist.values()) if (v.tipo === 'pokemon' && v.m === 'gold' && !v.sh) xs.push(v.u);
+  return xs.length >= 20 ? { n: xs.length, med: mediana(xs) } : null;
+}
+
+function avaliarPokemon(a) {
   const s = sniperCfg();
   const f = a.ficha;
   const preco = Number(a.preco);
   if (!(preco > 0)) return null;
   const nome = `${merc.especies[f.speciesId] || f.nome || '#' + f.speciesId}${f.shiny ? ' ✨' : ''} Nv ${num(f.level || 1)}`;
-  // 1) abaixo do valor de venda ao NPC (só em moedas: o NPC paga em moedas)
-  if (a.moeda !== 'orb' && valorNpc > 0 && preco <= valorNpc * s.pctNpc / 100) {
-    return { nome, ref: valorNpc, refTxt: 'venda ao NPC', pct: (preco / valorNpc) * 100 };
+  // 1) qualquer pokémon em moedas até o seu teto: os mais fracos que se anunciam (nota 3,5+) vendem
+  //    por ~23–25M, então abaixo disso qualquer um compensa.
+  if (a.moeda !== 'orb' && s.maxPokemon > 0 && preco <= s.maxPokemon) {
+    const g = medianaPokemonOuro();
+    return g ? { nome, ref: g.med, refTxt: `mediana dos pokémon (${num(g.n)} vendas)`, pct: (preco / g.med) * 100 }
+      : { nome, ref: s.maxPokemon, refTxt: 'seu teto para qualquer pokémon', pct: (preco / s.maxPokemon) * 100 };
   }
   // 2) muito abaixo do que a espécie costuma vender
   const r = medianaEspecie(Number(f.speciesId), !!f.shiny, a.moeda);
@@ -347,8 +352,8 @@ function oportunidade(a, av) {
   const total = Number(a.preco) * qtd;
   const teto = a.moeda === 'orb' ? s.maxGemas : s.maxOuro;
   const base = { id: a.id, item: av.nome, preco: Number(a.preco), qtd, moeda: a.moeda, ref: av.ref, refTxt: av.refTxt, pct: av.pct };
-  registrar({ tipo: 'detectado', ...base, texto: `${av.nome}${qtd > 1 ? ` ×${qtd}` : ''} por ${precoTxt(Number(a.preco), a.moeda)} (${num(av.pct, 0)}% da ${av.refTxt})` });
-  toast(`Sniper: ${av.nome} por ${precoTxt(Number(a.preco), a.moeda)} — ${num(av.pct, 0)}% da referência`);
+  registrar({ tipo: 'detectado', ...base, texto: `${av.nome}${qtd > 1 ? ` ×${qtd}` : ''} por ${precoTxt(Number(a.preco), a.moeda)} (${av.pct < 1 ? '<1' : num(av.pct, 0)}% da ${av.refTxt})` });
+  toast(`Sniper: ${av.nome} por ${precoTxt(Number(a.preco), a.moeda)} — ${av.pct < 1 ? '<1' : num(av.pct, 0)}% da referência`);
   if (!s.comprar) return;
   if (total > teto) { registrar({ tipo: 'pulado', ...base, texto: `acima do seu limite por compra (${precoTxt(teto, a.moeda)})` }); return; }
   const compradoras = online().filter((q) => s.contas[q.idx] && q.ready && !q.state.tomada);
@@ -525,8 +530,8 @@ function abaSniper() {
     </div>
     <div class="p-grupo">
       <label class="p-linha"><input type="checkbox" data-sniper="pokemon" ${s.pokemon ? 'checked' : ''}> Pokémon</label>
-      <div class="p-regra">preço até ${n('pctNpc', s.pctNpc)}% do valor de venda ao NPC <small>(anúncio abaixo do NPC é quase sempre um zero a menos)</small></div>
-      <div class="p-regra">ou até ${n('pctMediana', s.pctMediana)}% da mediana da espécie, com ${n('minVendasEspecie', s.minVendasEspecie)}+ vendas vistas</div>
+      <div class="p-regra">qualquer pokémon por até ${n('maxPokemon', s.maxPokemon, 500000)} moedas <small>(${(() => { const g = medianaPokemonOuro(); return g ? `hoje a mediana das vendas de pokémon é ${fmt(g.med)}` : 'os mais fracos vendem por ~23–25M'; })()})</small></div>
+      <div class="p-regra">ou até ${n('pctMediana', s.pctMediana)}% da mediana da própria espécie, com ${n('minVendasEspecie', s.minVendasEspecie)}+ vendas vistas <small>(pega os caros com um zero a menos)</small></div>
       <label class="p-linha"><input type="checkbox" data-sniper="itens" ${s.itens ? 'checked' : ''}> Itens do RMT <small>(pedras de evolução ficam fora)</small></label>
       <div class="p-regra">preço até ${n('pctItem', s.pctItem)}% da média de 7 dias, com ${n('minVendasItem', s.minVendasItem)}+ vendidos</div>
     </div>

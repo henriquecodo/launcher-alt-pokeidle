@@ -4,6 +4,11 @@ Todas as mudanças relevantes deste projeto ficam registradas aqui.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue o [SemVer](https://semver.org/lang/pt-BR/).
 As versões 0.x foram as etapas de desenvolvimento antes do lançamento público, todas em 2026-10-06.
 
+## [1.5.1] — 2026-12-17 · Hotfix: Sniper pelo preço do mercado
+
+### Alterado
+- **Pokémon no Sniper pelo preço do MERCADO, não do NPC.** Regra principal: **qualquer pokémon anunciado em moedas até X** (padrão 5M) — os mais fracos que se anunciam (nota 3,5+) vendem por ~23–25M, então abaixo disso qualquer um compensa; o painel mostra a mediana atual das vendas de pokémon para você calibrar. Continua a regra da espécie (até X% da mediana das vendas dela), que pega os caros anunciados com um zero a menos. Sai o critério do valor de venda ao NPC.
+
 ## [1.5.0] — 2026-12-17 · Mercado ao vivo, Sniper, Pokébolas automáticas e Relatório flutuante
 
 O jogo chegou à v1.555 e tirou um arquivo que o motor importava (`herdar-golpes-orre.mjs`): com isso o "Onde caçar?", a Caça shiny e o Gold → Gemas pararam de funcionar. Esta versão conserta isso e traz as ferramentas novas.
