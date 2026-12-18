@@ -4,6 +4,13 @@ Todas as mudanças relevantes deste projeto ficam registradas aqui.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue o [SemVer](https://semver.org/lang/pt-BR/).
 As versões 0.x foram as etapas de desenvolvimento antes do lançamento público, todas em 2026-10-06.
 
+## [1.5.2] — 2026-12-17 · Sniper do RMT mais simples
+
+### Alterado
+- **Itens do RMT no Sniper: uma regra só.** "Comprar quando estiver X% mais barato que o preço normal" (padrão 50%; quem usava a 1.5.1 tem a configuração convertida). O **preço normal** é o menor entre a média de 7 dias do jogo e a mediana das vendas das últimas 24 h: se o item inteiro está caindo, o normal cai junto e só o anúncio fora da curva (preço errado) é comprado.
+- O painel mostra, para os itens mais vendidos, o preço normal e **até quanto o sniper paga** (já respeitando o seu limite por compra).
+- O limite por compra deixa claro que vale para o anúncio inteiro (preço × quantidade). Texto do painel mais curto.
+
 ## [1.5.1] — 2026-12-17 · Hotfix: Sniper pelo preço do mercado
 
 ### Alterado

@@ -20,7 +20,7 @@ const HIST_CADA_MS = 60e3;
 const LOG_MAX = 300;
 
 const SNIPER_PADRAO = { ligado: false, comprar: false, contas: [true, true, true, true], pokemon: true, itens: true, maxPokemon: 5_000_000, pctMediana: 25, minVendasEspecie: 8,
-  pctItem: 35, minVendasItem: 5, maxOuro: 20_000_000, gemas: false, maxGemas: 50, intervaloS: 8 };
+  descontoItem: 50, minVendasItem: 5, maxOuro: 20_000_000, gemas: false, maxGemas: 50, intervaloS: 8 };
 const SNIPER_MIN_S = 5; // a trava de 2 min dos anúncios dá folga; abaixo disso só pesaria no servidor
 const BOLA_PADRAO = { ligado: false, bolaId: null, minimo: 300, comprar: 500, contas: [true, true, true, true] };
 
@@ -47,7 +47,12 @@ function completar(chave, padrao) {
   for (const [k, v] of Object.entries(padrao)) if (!(k in c)) c[k] = Array.isArray(v) ? [...v] : v;
   return c;
 }
-const sniperCfg = () => completar('sniper', SNIPER_PADRAO);
+function sniperCfg() {
+  const c = cfg.sniper;
+  // 1.5.1 guardava "preço até X% da média"; agora é "X% mais barato que o normal" (X = 100 - antigo).
+  if (c && typeof c === 'object' && c.descontoItem == null && c.pctItem != null) { c.descontoItem = Math.max(0, 100 - Number(c.pctItem)); delete c.pctItem; }
+  return completar('sniper', SNIPER_PADRAO);
+}
 const bolaCfg = () => completar('autoBola', BOLA_PADRAO);
 const nomeConta = (p) => cfg.accounts[p.idx].name;
 const hora = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -236,9 +241,8 @@ function itensBaratos() {
     if (PEDRAS_COMUNS.has(nomeDoItem(id))) continue;
     for (const moeda of s.gemas ? ['gold', 'orb'] : ['gold']) {
       const min = Number(moeda === 'orb' ? r?.minOrb : r?.minGold);
-      const md = merc.medias?.[id]?.[moeda];
-      if (!(min > 0) || !md || !(md.media > 0) || (md.unidades || 0) < s.minVendasItem) continue;
-      if (min > md.media * s.pctItem / 100) continue;
+      const nr = precoNormalItem(id, moeda);
+      if (!(min > 0) || !nr || min > limiteItem(nr.ref, s)) continue;
       if (Date.now() - (merc.itemPedidoEm.get(id + ':' + moeda) || 0) < 20e3) continue;
       out.push([id, moeda]);
     }
@@ -311,11 +315,42 @@ function avaliarItem(a) {
   const nome = nomeDoItem(id, a.ficha?.nome || a.nome || a.item?.nome);
   if (!id) return null;
   if (PEDRAS_COMUNS.has(nome)) return null;
-  const md = merc.medias?.[id]?.[a.moeda];
-  if (!md || !(md.media > 0) || (md.unidades || 0) < s.minVendasItem) return null;
+  const nr = precoNormalItem(id, a.moeda);
+  if (!nr) return null;
   const preco = Number(a.preco);
-  if (!(preco > 0) || preco > md.media * s.pctItem / 100) return null;
-  return { nome, ref: md.media, refTxt: `média 7 dias (${num(md.unidades)} vendidos)`, pct: (preco / md.media) * 100 };
+  if (!(preco > 0) || preco > limiteItem(nr.ref, s)) return null;
+  return { nome, ref: nr.ref, refTxt: `preço normal (${nr.txt})`, pct: (preco / nr.ref) * 100 };
+}
+
+/**
+ * O "preço normal" de um item agora: o MENOR entre a média de 7 dias do jogo e a mediana das vendas das
+ * últimas 24 h (com 3+ vendas). Se o item está caindo de verdade, a mediana recente puxa o normal para
+ * baixo e o sniper não confunde a queda do mercado com um anúncio errado. Precisa de 5+ unidades
+ * vendidas em 7 dias (item sem mercado não tem "normal").
+ */
+function precoNormalItem(id, moeda) {
+  const md = merc.medias?.[id]?.[moeda];
+  if (!md || !(md.media > 0) || (md.unidades || 0) < sniperCfg().minVendasItem) return null;
+  const desde = Date.now() - 24 * 3600e3;
+  const xs = [];
+  for (const v of merc.hist.values()) if (v.tipo === 'item' && v.it === id && v.m === moeda && v.em >= desde) xs.push(v.u);
+  const med24 = xs.length >= 3 ? mediana(xs) : null;
+  if (med24 && med24 < md.media) return { ref: med24, txt: `mediana de ${xs.length} vendas em 24 h` };
+  return { ref: md.media, txt: `média 7 dias, ${num(md.unidades)} vendidos` };
+}
+const limiteItem = (ref, s) => ref * (1 - Math.min(99, Math.max(1, Number(s.descontoItem) || 0)) / 100);
+
+/** Os itens mais vendidos com o preço normal e até quanto o sniper paga, para mostrar no painel. */
+function exemplosItens(s, max = 6) {
+  const out = [];
+  for (const [idTxt, porMoeda] of Object.entries(merc.medias || {})) {
+    const id = Number(idTxt);
+    const nome = nomeDoItem(id);
+    if (PEDRAS_COMUNS.has(nome)) continue;
+    const nr = precoNormalItem(id, 'gold');
+    if (nr) out.push({ nome, unid: porMoeda.gold.unidades || 0, ref: nr.ref, lim: limiteItem(nr.ref, s) });
+  }
+  return out.sort((a, b) => b.unid - a.unid).slice(0, max);
 }
 
 /** A mediana do preço de pokémon em moedas (sem shiny) nas vendas guardadas: o "piso" do mercado hoje. */
@@ -533,14 +568,20 @@ function abaSniper() {
       <div class="p-regra">qualquer pokémon por até ${n('maxPokemon', s.maxPokemon, 500000)} moedas <small>(${(() => { const g = medianaPokemonOuro(); return g ? `hoje a mediana das vendas de pokémon é ${fmt(g.med)}` : 'os mais fracos vendem por ~23–25M'; })()})</small></div>
       <div class="p-regra">ou até ${n('pctMediana', s.pctMediana)}% da mediana da própria espécie, com ${n('minVendasEspecie', s.minVendasEspecie)}+ vendas vistas <small>(pega os caros com um zero a menos)</small></div>
       <label class="p-linha"><input type="checkbox" data-sniper="itens" ${s.itens ? 'checked' : ''}> Itens do RMT <small>(pedras de evolução ficam fora)</small></label>
-      <div class="p-regra">preço até ${n('pctItem', s.pctItem)}% da média de 7 dias, com ${n('minVendasItem', s.minVendasItem)}+ vendidos</div>
+      <div class="p-regra">comprar quando estiver ${n('descontoItem', s.descontoItem)}% mais barato que o preço normal</div>
+      ${(() => {
+        const ex = exemplosItens(s);
+        if (!ex.length) return '<div class="p-regra"><small>(os preços aparecem aqui depois do primeiro ciclo, com uma conta online)</small></div>';
+        return `<table class="renda p-ex"><thead><tr><th>Item</th><th class="n">Normal</th><th class="n">Compra até</th></tr></thead><tbody>${ex.map((x) => `<tr><td>${escH(x.nome)}</td><td class="n">${fmt(x.ref)}</td><td class="n"><b>${fmt(Math.min(x.lim, s.maxOuro || Infinity))}</b>${x.lim > s.maxOuro ? "<small>seu limite por compra</small>" : ""}</td></tr>`).join('')}</tbody></table>`;
+      })()}
+      <div class="p-regra"><small>"Normal" = o menor entre a média de 7 dias e as vendas das últimas 24 h. Se o item inteiro está caindo, o normal cai junto: só compra anúncio fora da curva.</small></div>
     </div>
     <div class="p-grupo">
-      <div class="p-regra">no máximo ${n('maxOuro', s.maxOuro, 1000000)} moedas por compra</div>
+      <div class="p-regra">no máximo ${n('maxOuro', s.maxOuro, 1000000)} moedas por compra <small>(o anúncio inteiro: preço × quantidade)</small></div>
       <label class="p-linha"><input type="checkbox" data-sniper="gemas" ${s.gemas ? 'checked' : ''}> Aceitar anúncios em Gemas, até ${n('maxGemas', s.maxGemas)} Gemas por compra</label>
       <div class="p-regra">olhar o mercado a cada ${n('intervaloS', s.intervaloS)} s <small>(mínimo ${SNIPER_MIN_S}; todo anúncio fica 2 min travado depois de criado ou de mudar o preço, então nenhum escapa)</small></div>
     </div>
-    <p class="sheet-nota">Como funciona: a conta observadora alterna os anúncios mais novos e os de menor preço, e lê o menor preço de todos os itens. Quando um anúncio passa nas regras, cada conta escolhida agenda o pedido de compra na própria página, no relógio do servidor: logo depois da trava de 2 min, com reforços dentro dos 3 s do sorteio do jogo (chance igual para todos). Automação no Mercado é permitida pelos Termos (seção 5) desde que não burle travas, limites de contas nem sobrecarregue o servidor: o launcher respeita a trava e o freio de envio. Anúncios visto: ${num(merc.status.anuncios)} · compras feitas: ${num(ganhos.length)}.</p>
+    <p class="sheet-nota">Achou um anúncio que passa nas regras? Todas as contas marcadas pedem a compra assim que a trava de 2 min do jogo acaba, e o sorteio do jogo decide quem leva. Anúncios vistos: ${num(merc.status.anuncios)} · compras feitas: ${num(ganhos.length)}.</p>
     <div class="sheet-sub">Registro</div>
     ${linhasLog((e) => e.tipo !== 'bola')}
     <button class="p-limpar" data-limpar="sniper">Limpar o registro</button>`;
