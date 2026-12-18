@@ -39,6 +39,12 @@ const merc = {
   ultimoHistPedido: 0, ultimaMediaPedida: 0, salvoEm: 0, bolaEm: new Map(),
 };
 let painelAba = 'mercado';
+let graficoChave = null; // linha da tabela "Agora" aberta no gráfico de preço
+
+// Uma página travada (recarregando, sem memória) pode nunca responder: toda leitura tem tempo limite,
+// para o radar e o sniper nunca ficarem presos esperando uma conta.
+const LER_LIMITE_MS = 12000;
+const jsT = (p, code, ms = LER_LIMITE_MS) => Promise.race([js(p, code), new Promise((r) => setTimeout(() => r(null), ms))]);
 
 // ---------- util ----------
 // Completa a configuração com os padrões NO PRÓPRIO objeto (o formulário e o ciclo mexem no mesmo).
@@ -65,7 +71,7 @@ function registrar(e) {
   merc.log.push({ em: Date.now(), ...e });
   if (merc.log.length > LOG_MAX) merc.log.splice(0, merc.log.length - LOG_MAX);
   window.launcher.dadosSalvar('sniper', { log: merc.log });
-  if (painelAberto() && (painelAba === 'sniper' || painelAba === 'bolas')) pintarPainel();
+  if (painelAberto() && (painelAba === 'sniper' || painelAba === 'bolas')) repintarAuto();
 }
 
 // ---------- leitura de cada conta (uma chamada por conta por ciclo) ----------
@@ -77,7 +83,7 @@ function cursorDe(p) {
 async function lerConta(p, pedidos = []) {
   const c = cursorDe(p);
   const precisaCatalogo = !merc.catalogo.size || !merc.bolas.length;
-  const bruto = await js(p, `(() => {
+  const bruto = await jsT(p, `(() => {
     const f = ${SYM_JS};
     if (!f || !f.eu || !f.enviar) return null;
     const usando = Date.now() - (f.usuarioMercadoEm || 0) < 90000;
@@ -103,7 +109,7 @@ async function lerConta(p, pedidos = []) {
   if (d.catalogo) for (const i of d.catalogo) merc.catalogo.set(i.id, { nome: i.nome, categoria: i.categoria });
   if (d.bolas) merc.bolas = d.bolas;
   if (d.medias) { merc.medias = d.medias; merc.mediasEm = d.mediasEm; }
-  if (d.hist) { c.histEm = d.histEm; guardarHistorico(d.hist); }
+  if (d.hist) { c.histEm = d.histEm; guardarHistorico(d.hist); merc.status.radarEm = Date.now(); }
   for (const t of Object.keys(d.vitrine)) c.vit[t] = d.vitrine[t].em;
   if (d.resumo) { c.resumoEm = d.resumoEm; merc.resumo = d.resumo; }
   if (d.porItem.length) c.itemEm = Math.max(...d.porItem.map((x) => x.em));
@@ -189,7 +195,8 @@ function resumoMercado() {
 // ---------- ciclo da conta observadora ----------
 function escolherObservadora() {
   const candidatas = online().filter((p) => p.ready && !p.state.tomada && !(p.jogo && p.jogo.usando));
-  return candidatas.sort((a, b) => b.idx - a.idx)[0] || null; // de preferência uma alt (a última conta)
+  const boas = candidatas.filter((p) => Date.now() - (p.mercFalhaEm || 0) > 60e3); // não respondeu há pouco: tenta outra
+  return (boas.length ? boas : candidatas).sort((a, b) => b.idx - a.idx)[0] || null; // de preferência uma alt (a última conta)
 }
 
 const pedidoVitrine = (tipo, moeda, ordem = 'recentes', pagina = 0) => ({ t: 'market.listar', tipo, moeda, busca: '', ordem, criterios: [], elementos: [],
@@ -222,13 +229,14 @@ async function cicloSniper() {
     }
   }
   const d = await lerConta(p, pedidos);
+  if (!d) { p.mercFalhaEm = Date.now(); return; }
   merc.status.cicloEm = Date.now();
   merc.status.aviso = d && d.usando ? 'você está usando o mercado nessa conta — pausa nela' : '';
   if (!d) return;
   const vitrine = { ...d.vitrine };
   for (const x of d.porItem) vitrine['item:' + x.itemId + ':' + x.moeda] = { linhas: x.linhas.map((a) => ({ ...a, tipo: 'item', itemId: a.itemId ?? x.itemId, moeda: a.moeda ?? x.moeda })) };
   await avaliarVitrine(p, vitrine);
-  if (painelAberto() && painelAba === 'sniper') pintarPainel();
+  if (painelAberto() && painelAba === 'sniper') repintarAuto();
 }
 
 // Itens cujo MENOR anúncio no resumo do RMT já passa na regra: vale buscar os vendedores (no máximo
@@ -261,19 +269,20 @@ async function cicloMercado() {
   if ((acompanhar || s.ligado) && agora - merc.ultimoHistPedido >= HIST_CADA_MS) { pedidos.push({ t: 'market.historicoGlobal', pagina: 0, seq: -7 }); merc.ultimoHistPedido = agora; }
   if ((acompanhar || s.ligado) && agora - merc.ultimaMediaPedida >= MEDIAS_CADA_MS) { pedidos.push({ t: 'market.medias' }); merc.ultimaMediaPedida = agora; }
   const d = await lerConta(p, pedidos);
+  if (!d) p.mercFalhaEm = Date.now();
   if (!s.ligado) { merc.status.cicloEm = Date.now(); merc.status.aviso = d && d.usando ? 'você está usando o mercado nessa conta — pausa nela' : ''; }
   // As outras contas: só os eventos (resultado das compras) e o estoque de pokébolas.
   for (const q of online()) if (q !== p && q.ready) await lerConta(q);
   if (merc.especiesPedir?.size) await buscarNomesEspecies(p);
   autoBolas();
-  if (painelAberto()) pintarPainel();
+  if (painelAberto()) repintarAuto();
 }
 
 async function buscarNomesEspecies(p) {
   const ids = [...merc.especiesPedir].slice(0, 200);
   merc.especiesPedir.clear();
   await garantirMotor(p);
-  const bruto = await js(p, `window.__launcherHunt.nomesEspecies(${JSON.stringify(ids)}).then((r) => JSON.stringify(r)).catch(() => '{}')`);
+  const bruto = await jsT(p, `window.__launcherHunt.nomesEspecies(${JSON.stringify(ids)}).then((r) => JSON.stringify(r)).catch(() => '{}')`);
   try { Object.assign(merc.especies, JSON.parse(bruto)); } catch {}
 }
 
@@ -502,6 +511,13 @@ function abrirPainel(aba) {
   if (abrir) pintarPainel();
 }
 
+/** Repintura automática (ciclos): não atrapalha quem está digitando um número ou escolhendo uma opção. */
+function repintarAuto() {
+  const a = document.activeElement;
+  if (a && $("#painel").contains(a) && (a.tagName === "SELECT" || a.type === "number")) return;
+  pintarPainel();
+}
+
 function pintarPainel() {
   const el = $('#painel');
   const corpo = painelAba === 'sniper' ? abaSniper() : painelAba === 'bolas' ? abaBolas() : abaMercadoAgora();
@@ -513,11 +529,82 @@ function pintarPainel() {
       <button data-aba="sniper" class="${painelAba === 'sniper' ? 'on' : ''}">Sniper${sniperCfg().ligado ? ' ●' : ''}</button>
       <button data-aba="bolas" class="${painelAba === 'bolas' ? 'on' : ''}">Pokébolas${bolaCfg().ligado ? ' ●' : ''}</button>
     </div>
-    <div class="sheet-corpo">${merc.status.aviso ? `<div class="sheet-dica">${escH(merc.status.aviso)}</div>` : ''}${corpo}</div>`;
+    <div class="sheet-corpo"><div class="p-saude">${saude().map((x) => `<span class="${x.ok ? 'ok' : 'ruim'}"><i></i><b>${x.nome}</b> ${escH(x.txt)}</span>`).join('')}</div>${merc.status.aviso ? `<div class="sheet-dica">${escH(merc.status.aviso)}</div>` : ''}${corpo}</div>`;
   $('.p-fechar', el).onclick = () => abrirPainel();
   $('.p-atualizar', el).onclick = () => { merc.ultimoHistPedido = 0; merc.ultimaMediaPedida = 0; cicloMercado(); toast('Pedindo os números ao servidor…'); };
   $$('.sheet-tabs button', el).forEach((b) => (b.onclick = () => { painelAba = b.dataset.aba; pintarPainel(); }));
+  $$('[data-grafico]', el).forEach((tr) => (tr.onclick = () => { graficoChave = graficoChave === tr.dataset.grafico ? null : tr.dataset.grafico; pintarPainel(); }));
   ligarFormulario(el);
+}
+
+// ---------- gráficos (SVG simples, uma série e um eixo cada; a dica aparece ao passar o mouse) ----------
+const HORA = 3600e3;
+/** Referência de cada grupo para o índice por hora: média de 7 dias (itens) ou mediana guardada (espécies, 8+). */
+function referencias() {
+  const porEsp = new Map();
+  for (const v of merc.hist.values()) if (v.tipo === 'pokemon') { const k = `${v.sp}:${v.sh ? 1 : 0}:${v.m}`; (porEsp.get(k) || porEsp.set(k, []).get(k)).push(v.u); }
+  const esp = new Map();
+  for (const [k, xs] of porEsp) if (xs.length >= 8) esp.set(k, mediana(xs));
+  return (v) => v.tipo === 'item' ? (merc.medias?.[v.it]?.[v.m]?.media || null) : (esp.get(`${v.sp}:${v.sh ? 1 : 0}:${v.m}`) || null);
+}
+/** As últimas 24 h, hora a hora: vendas e índice (preço contra a referência, pesado pelas vendas). */
+function seriesHoras(horas = 24) {
+  const fim = Math.ceil(Date.now() / HORA) * HORA, ini = fim - horas * HORA;
+  const b = Array.from({ length: horas }, (_, i) => ({ t: ini + i * HORA, vendas: 0, grupos: new Map() }));
+  const ref = referencias();
+  for (const v of merc.hist.values()) {
+    if (v.em < ini) continue;
+    const x = b[Math.min(horas - 1, Math.floor((v.em - ini) / HORA))];
+    x.vendas++;
+    const r = ref(v);
+    if (!r) continue;
+    const k = v.tipo === 'item' ? `i${v.it}${v.m}` : `p${v.sp}${v.sh}${v.m}`;
+    (x.grupos.get(k) || x.grupos.set(k, { r, us: [] }).get(k)).us.push(v.u);
+  }
+  return b.map((x) => {
+    let peso = 0, soma = 0;
+    for (const g of x.grupos.values()) { peso += g.us.length; soma += g.us.length * Math.log(mediana(g.us) / g.r); }
+    return { t: x.t, vendas: x.vendas, indice: peso >= 3 ? (Math.exp(soma / peso) - 1) * 100 : null };
+  });
+}
+/** Preço (mediana por hora) de uma linha da tabela nas 48 h guardadas. */
+function seriePreco(l) {
+  const fim = Math.ceil(Date.now() / HORA) * HORA, ini = fim - 48 * HORA;
+  const b = Array.from({ length: 48 }, (_, i) => ({ t: ini + i * HORA, us: [] }));
+  for (const v of merc.hist.values()) {
+    if (v.em < ini || v.tipo !== l.tipo || v.m !== l.m) continue;
+    if (l.tipo === 'item' ? v.it !== l.it : (v.sp !== l.sp || v.sh !== l.sh)) continue;
+    b[Math.min(47, Math.floor((v.em - ini) / HORA))].us.push(v.u);
+  }
+  return b.map((x) => ({ t: x.t, v: x.us.length ? mediana(x.us) : null, n: x.us.length }));
+}
+const horaCurta = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const W = 320, PAD_E = 40, PAD_B = 14;
+function eixoX(pts, h) {
+  return `<text x="${PAD_E}" y="${h - 2}" class="g-ax">${horaCurta(pts[0].t)}</text><text x="${W}" y="${h - 2}" class="g-ax" text-anchor="end">agora</text>`;
+}
+function graficoBarras(pts, h = 74) {
+  const max = Math.max(1, ...pts.map((p) => p.vendas)), bw = (W - PAD_E) / pts.length, alt = h - PAD_B - 6;
+  const barras = pts.map((p, i) => {
+    const y = h - PAD_B - (p.vendas / max) * alt, x = PAD_E + i * bw;
+    const dica = `<title>${horaCurta(p.t)}–${horaCurta(p.t + HORA)}: ${num(p.vendas)} vendas</title>`;
+    return `<g><rect x="${x}" y="6" width="${bw}" height="${alt}" fill="transparent">${dica}</rect>${p.vendas ? `<rect class="g-barra" x="${x + 1}" y="${y}" width="${Math.max(1, bw - 2)}" height="${h - PAD_B - y}" rx="1.5">${dica}</rect>` : ''}</g>`;
+  }).join('');
+  return `<svg class="g" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none"><line class="g-base" x1="${PAD_E}" x2="${W}" y1="${h - PAD_B}" y2="${h - PAD_B}"/><text x="${PAD_E - 4}" y="12" class="g-ax" text-anchor="end">${num(max)}</text><text x="${PAD_E - 4}" y="${h - PAD_B}" class="g-ax" text-anchor="end">0</text>${barras}${eixoX(pts, h)}</svg>`;
+}
+/** Linha com pontos; ref = linha tracejada de referência (zero do índice ou preço de referência). */
+function graficoLinha(pts, { ref = null, rotulo = (v) => num(v), h = 84 } = {}) {
+  const vs = pts.map((p) => p.v).filter((v) => v != null);
+  if (vs.length < 2) return '<div class="g-vazio">poucos dados ainda para o gráfico (precisa de vendas em 2 horas diferentes)</div>';
+  let lo = Math.min(...vs, ref ?? Infinity), hi = Math.max(...vs, ref ?? -Infinity);
+  if (hi === lo) { hi += Math.abs(hi) * 0.1 || 1; lo -= Math.abs(lo) * 0.1 || 1; }
+  const alt = h - PAD_B - 8, bw = (W - PAD_E) / pts.length;
+  const X = (i) => PAD_E + (i + 0.5) * bw, Y = (v) => 6 + (1 - (v - lo) / (hi - lo)) * alt;
+  let d = '', antes = false;
+  pts.forEach((p, i) => { if (p.v == null) { antes = false; return; } d += `${antes ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(p.v).toFixed(1)}`; antes = true; });
+  const pontos = pts.map((p, i) => p.v == null ? '' : `<g><rect x="${PAD_E + i * bw}" y="0" width="${bw}" height="${h - PAD_B}" fill="transparent"><title>${horaCurta(p.t)}: ${p.dica || rotulo(p.v)}</title></rect><circle class="g-ponto" cx="${X(i)}" cy="${Y(p.v)}" r="2.2"/></g>`).join('');
+  const linhaRef = ref == null ? '' : `<line class="g-ref" x1="${PAD_E}" x2="${W}" y1="${Y(ref)}" y2="${Y(ref)}"/>`;
+  return `<svg class="g" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none"><text x="${PAD_E - 4}" y="12" class="g-ax" text-anchor="end">${rotulo(hi)}</text><text x="${PAD_E - 4}" y="${h - PAD_B}" class="g-ax" text-anchor="end">${rotulo(lo)}</text>${linhaRef}<path class="g-linha" d="${d}"/>${pontos}${eixoX(pts, h)}</svg>`;
 }
 
 function abaMercadoAgora() {
@@ -528,15 +615,19 @@ function abaMercadoAgora() {
   const ind = r.indice;
   const sentido = ind == null ? 'sem dados suficientes' : ind > 5 ? 'em ALTA' : ind < -5 ? 'em BAIXA' : 'estável';
   const cor = ind == null ? '' : ind > 5 ? 'ok' : ind < -5 ? 'ruim' : '';
-  const linhas = r.linhas.slice(0, 25).map((l) => `<tr>
+  const linhas = r.linhas.slice(0, 25).map((l) => `<tr class="g-linha-tab ${graficoChave === l.chave ? 'aberta' : ''}" data-grafico="${escH(l.chave)}">
       <td>${escH(l.nome)}<small>${l.tipo === 'pokemon' ? 'pokémon' : 'item'} · ${moedaTxt(l.m)}</small></td>
       <td class="n">${num(l.vendas)}${l.unid !== l.vendas ? `<small>${num(l.unid)} un.</small>` : ''}</td>
       <td class="n">${l.m === 'orb' ? gem(l.med1h) : fmt(l.med1h)}</td>
       <td class="n">${l.ref ? (l.m === 'orb' ? gem(l.ref) : fmt(l.ref)) : '—'}<small>${escH(l.refTxt)}</small></td>
-      <td class="n">${l.varPct == null ? '—' : `<em class="tag ${l.varPct > 5 ? 'ok' : l.varPct < -5 ? 'ruim' : ''}">${l.varPct > 0 ? '+' : ''}${num(l.varPct, 0)}%</em>`}</td></tr>`).join('');
+      <td class="n">${l.varPct == null ? '—' : `<em class="tag ${l.varPct > 5 ? 'ok' : l.varPct < -5 ? 'ruim' : ''}">${l.varPct > 0 ? '+' : ''}${num(l.varPct, 0)}%</em>`}</td></tr>${graficoChave === l.chave ? `<tr class="g-aberto"><td colspan="5"><div class="g-tit">${escH(l.nome)} · preço por hora (mediana), 48 h${l.ref ? ' · tracejado = referência' : ''}</div>${graficoLinha(seriePreco(l).map((p) => ({ ...p, dica: p.v == null ? '' : `${l.m === 'orb' ? gem(p.v) : fmt(p.v)} (${num(p.n)} vendas)` })), { ref: l.ref, rotulo: (v) => (l.m === 'orb' ? gem(v) : fmt(v)) })}</td></tr>` : ''}`).join('');
+  const sh = seriesHoras();
   return `${chave}
     <div class="sheet-ctx"><span>Vendas na última hora <b>${num(r.vendas)}</b></span><span>Moedas <b>${fmt(r.ouro)}</b></span><span>Gemas <b>${num(r.gemas)}</b></span></div>
     <div class="sheet-atual">Mercado <b>${sentido}</b>${ind == null ? '' : ` <em class="tag ${cor}">${ind > 0 ? '+' : ''}${num(ind, 1)}%</em>`} — preço da última hora contra a referência de cada coisa (média de 7 dias dos itens; mediana guardada das espécies), pesado pelo número de vendas.</div>
+    <div class="g-tit">Vendas por hora · 24 h</div>${graficoBarras(sh)}
+    <div class="g-tit">Índice do mercado por hora · 24 h <small>(0% = preço de referência; acima = mais caro)</small></div>${graficoLinha(sh.map((p) => ({ t: p.t, v: p.indice })), { ref: 0, rotulo: (v) => `${v > 0 ? '+' : ''}${num(v, 0)}%` })}
+    <div class="g-tit">Última hora <small>(clique numa linha para ver o preço dela em 48 h)</small></div>
     <table class="renda"><thead><tr><th>Coisa</th><th class="n">Vendas 1h</th><th class="n">Mediana 1h</th><th class="n">Referência</th><th class="n">Variação</th></tr></thead><tbody>${linhas}</tbody></table>
     <p class="sheet-nota">Vendas guardadas: ${num(r.total)} desde ${r.desde ? quando(r.desde) : '—'} (o launcher acompanha enquanto está aberto e guarda 48 h). Transferências (preço 1 ou 2) ficam de fora.</p>`;
 }
@@ -627,19 +718,53 @@ function ligarFormulario(el) {
 }
 
 // ---------- início ----------
-let timerCiclo = null, timerSniper = null, ramTotalMb = 0, sniperRodando = false;
+let timerCiclo = null, timerSniper = null, ramTotalMb = 0, sniperRodando = 0, mercadoRodando = 0;
+
+/** Saúde do radar e do sniper: ok, ou há quanto tempo pararam e por quê. */
+function saude() {
+  const s = sniperCfg(), agora = Date.now();
+  const desde = (t) => { const x = Math.round((agora - t) / 1000); return x < 90 ? `${x} s` : `${Math.round(x / 60)} min`; };
+  const semConta = !online().some((p) => p.ready && !p.state.tomada);
+  const out = [];
+  if (cfg.mercadoAcompanhar !== false || s.ligado) {
+    const t = merc.status.radarEm || 0, ok = t && agora - t < 3 * 60e3;
+    out.push({ nome: 'Radar', ok, txt: ok ? `lendo as vendas · última leitura há ${desde(t)}` : semConta ? 'parado: nenhuma conta online' : t ? `sem leitura há ${desde(t)}` : 'começando…' });
+  }
+  if (s.ligado) {
+    const t = merc.status.cicloEm || 0, ok = t && agora - t < Math.max(30e3, 4 * s.intervaloS * 1000);
+    out.push({ nome: 'Sniper', ok, txt: ok ? `buscando a cada ${Math.max(SNIPER_MIN_S, s.intervaloS)} s · última busca há ${desde(t)}` : semConta ? 'parado: nenhuma conta online' : t ? `sem busca há ${desde(t)}` : 'começando…' });
+  }
+  return out;
+}
+let avisouParado = 0;
+function vigiar() {
+  const parado = saude().filter((x) => !x.ok && !/começando/.test(x.txt));
+  if (parado.length && Date.now() - avisouParado > 10 * 60e3) {
+    avisouParado = Date.now();
+    diag(`mercado: ${parado.map((x) => x.nome + ' ' + x.txt).join(' | ')}`);
+    toast(`${parado.map((x) => x.nome).join(' e ')} ${parado.length > 1 ? 'parados' : 'parado'}: ${parado[0].txt.replace(/^parado: /, '')}`);
+  }
+  if (painelAberto()) repintarAuto();
+}
 function reprogramarCiclo() {
   clearInterval(timerCiclo);
   clearInterval(timerSniper);
   const s = sniperCfg();
   if (s.ligado || cfg.mercadoAcompanhar !== false || bolaCfg().ligado) {
-    timerCiclo = setInterval(() => cicloMercado().catch((e) => diag(`ciclo do mercado: ${e && e.message}`)), 30e3);
+    timerCiclo = setInterval(() => {
+      if (mercadoRodando && Date.now() - mercadoRodando < 45e3) return;
+      if (mercadoRodando) diag('ciclo do mercado preso há 45 s: liberado');
+      mercadoRodando = Date.now();
+      cicloMercado().catch((e) => diag(`ciclo do mercado: ${e && e.message}`)).finally(() => { mercadoRodando = 0; });
+      vigiar();
+    }, 30e3);
   }
   if (s.ligado) {
     timerSniper = setInterval(() => {
-      if (sniperRodando) return; // uma volta por vez
-      sniperRodando = true;
-      cicloSniper().catch((e) => diag(`sniper: ${e && e.message}`)).finally(() => { sniperRodando = false; });
+      if (sniperRodando && Date.now() - sniperRodando < 45e3) return; // uma volta por vez
+      if (sniperRodando) diag('volta do sniper presa há 45 s: liberada');
+      sniperRodando = Date.now();
+      cicloSniper().catch((e) => diag(`sniper: ${e && e.message}`)).finally(() => { sniperRodando = 0; });
     }, Math.max(SNIPER_MIN_S, s.intervaloS) * 1000);
   }
 }

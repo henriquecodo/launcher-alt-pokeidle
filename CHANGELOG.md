@@ -4,6 +4,16 @@ Todas as mudanças relevantes deste projeto ficam registradas aqui.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue o [SemVer](https://semver.org/lang/pt-BR/).
 As versões 0.x foram as etapas de desenvolvimento antes do lançamento público, todas em 2026-10-06.
 
+## [1.5.3] — 2026-12-17 · Radar e Sniper sempre de pé, com gráficos
+
+### Adicionado
+- **Gráficos no Mercado** (aba Agora): vendas por hora e índice do mercado por hora nas últimas 24 h; clique numa linha da tabela para ver o preço dela (mediana por hora) em 48 h, com a referência tracejada. Passe o mouse para ver os números.
+- **Saúde no topo do painel:** "Radar" e "Sniper" com bolinha verde e há quanto tempo foi a última leitura/busca; laranja com o motivo se pararem (ex.: nenhuma conta online). Parou de verdade? Um aviso aparece na tela e vai para o diagnóstico (no máximo 1 a cada 10 min).
+
+### Corrigido
+- Uma conta travada (recarregando, sem memória) podia deixar o sniper **parado para sempre** sem avisar: toda leitura agora tem tempo limite de 12 s, a conta que não respondeu fica 1 min de fora (outra assume a observação) e um vigia libera qualquer volta presa há mais de 45 s.
+- A atualização automática do painel não apaga mais um número que você está digitando.
+
 ## [1.5.2] — 2026-12-17 · Sniper do RMT mais simples
 
 ### Alterado
