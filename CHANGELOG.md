@@ -4,6 +4,20 @@ Todas as mudanças relevantes deste projeto ficam registradas aqui.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue o [SemVer](https://semver.org/lang/pt-BR/).
 As versões 0.x foram as etapas de desenvolvimento antes do lançamento público, todas em 2026-10-06.
 
+## [1.5.5] — 2026-12-17 · Sniper: resultado de verdade, log enxuto e alerta de compra
+
+### Corrigido
+- **Radar e Sniper paravam de vez** ("nenhuma conta online e livre para observar" com as 4 contas jogando): se todas as contas ficavam marcadas como "você está usando o Mercado do jogo", nenhuma era lida de novo e a marca nunca saía. Agora ela **vence sozinha** 90 s depois do seu último uso do Mercado do jogo, as contas continuam sendo lidas mesmo sem observadora, e o painel diz o motivo real da pausa.
+- **O resultado das compras nunca aparecia** (nem "comprou", nem "perdeu"): as respostas do servidor sem o id do anúncio só valiam até 30 s depois de achar o anúncio — mas o pedido sai 2 min depois, no fim da trava. Agora **cada conta resume o resultado na própria página**, 9 s depois do pedido: comprou, perdeu o sorteio, o jogo recusou (com o motivo, que agora é lido) ou não respondeu.
+- Eventos lidos duas vezes (dois ciclos na mesma conta) não repetem mais linhas no registro.
+
+### Alterado
+- **Registro enxuto:** por anúncio, 1 linha "achou", 1 linha "pedido enviado por N contas: …" e **1 linha de resultado** — "COMPROU — as outras contas param aqui" na conta que levou, ou "ninguém comprou — motivo". Sem uma linha por tentativa por conta.
+- Quando uma conta compra, as outras param de reenviar o pedido daquele anúncio.
+
+### Adicionado
+- **"!" verde no card da conta que comprou** (fica até você clicar; o clique abre o registro do Sniper) e a **barra de tarefas pisca** se o launcher estiver minimizado ou atrás de outra janela.
+
 ## [1.5.4] — 2026-12-17 · Hotfix: botão Mercado e XP/h
 
 ### Corrigido

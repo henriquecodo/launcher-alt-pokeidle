@@ -79,8 +79,9 @@ webFrame.executeJavaScript(`(() => {
     let itensDoLauncherEm = 0; // o launcher pediu market.itens: não é você abrindo o RMT
     fonte.eventos = [];
     const chavesHist = new Set();
+    let seqEvento = 0;
     function guardarEvento(e) {
-      fonte.eventos.push(Object.assign({ em: Date.now() }, e));
+      fonte.eventos.push(Object.assign({ em: Date.now(), seq: ++seqEvento }, e));
       if (fonte.eventos.length > 80) fonte.eventos.splice(0, fonte.eventos.length - 80);
     }
     function aoMercado(m) {
@@ -120,18 +121,45 @@ webFrame.executeJavaScript(`(() => {
     // Compra agendada NA PÁGINA, no relógio do servidor: 1º pedido logo depois do fim da trava do anúncio
     // (compravelEm) e reforços em +0,7 s e +1,5 s só se o jogo ainda não confirmou (entrou no sorteio ou
     // comprou) — tudo dentro dos 3 s do sorteio do jogo. Sem depender do atraso entre o launcher e a conta.
+    // O RESULTADO também sai daqui: 9 s depois do 1º pedido a página resume o que o jogo respondeu nessa
+    // janela (comprou, entrou e perdeu o sorteio, recusou e por quê, ou nada) num evento só.
+    const canceladas = new Set();
+    fonte.cancelarCompra = function (id) { canceladas.add(Number(id)); return true; };
     fonte.agendarCompra = function (msg, liberaServidor, atrasoMs) {
       const id = Number(msg.id);
-      const confirmado = () => fonte.eventos.some((e) => Number(e.id) === id && (e.k === 'marketComprado' || e.k === 'marketCompradoLote' || (e.k === 'mktSorteio' && (e.fase === 'entrou' || e.fase === 'fim'))));
+      const doAnuncio = (e) => e.id == null || Number(e.id) === id;
+      const confirmado = (desde) => fonte.eventos.some((e) => e.em >= desde && doAnuncio(e) && (e.k === 'marketComprado' || e.k === 'marketCompradoLote' || (e.k === 'mktSorteio' && (e.fase === 'entrou' || e.fase === 'fim'))));
       const base = Number(liberaServidor) || 0;
+      const inicio = base + (fonte.desvio || 0) + (Number(atrasoMs) || 0);
+      let primeiro = 0, enviados = 0;
       [0, 700, 1500].forEach((extra, i) => {
-        const espera = Math.max(0, base + (fonte.desvio || 0) + (Number(atrasoMs) || 0) + extra - Date.now());
         setTimeout(() => {
-          if (i && confirmado()) return;
+          if (canceladas.has(id)) return;
+          if (i && confirmado(primeiro - 50)) return;
           const ok = fonte.enviar(msg);
+          if (ok) enviados++;
+          if (!primeiro) primeiro = Date.now();
           guardarEvento({ k: 'launcherPedido', id: id, tentativa: i + 1, ok: ok });
-        }, espera);
+        }, Math.max(0, inicio + extra - Date.now()));
       });
+      setTimeout(() => {
+        const desde = (primeiro || Date.now()) - 50;
+        const evs = fonte.eventos.filter((e) => e.em >= desde && doAnuncio(e) && e.k !== 'launcherPedido' && e.k !== 'launcherResultado');
+        const ganhou = evs.find((e) => e.k === 'marketComprado' || (e.k === 'marketCompradoLote' && e.qtd > 0) || (e.k === 'mktSorteio' && e.fase === 'fim' && e.ok));
+        const fim = evs.find((e) => e.k === 'mktSorteio' && e.fase === 'fim');
+        const entrou = evs.find((e) => e.k === 'mktSorteio' && e.fase === 'entrou');
+        const lote = evs.find((e) => e.k === 'marketCompradoLote');
+        const erro = evs.find((e) => e.k === 'erro');
+        let resultado = 'semResposta', detalhe = '';
+        if (canceladas.has(id) && !enviados) resultado = 'cancelado';
+        else if (!enviados) { resultado = 'naoEnviou'; detalhe = 'sem conexão ou no freio de envio'; }
+        else if (ganhou) { resultado = 'comprou'; detalhe = ganhou.total ? String(ganhou.total) : ''; }
+        else if (fim) { resultado = 'perdeu'; detalhe = fim.perdeu ? 'outro jogador levou no sorteio' : (fim.msg || fim.chave || 'recusado no sorteio'); }
+        else if (lote) { resultado = 'perdeu'; detalhe = lote.motivo || 'nada comprado no lote'; }
+        else if (erro) { resultado = 'recusado'; detalhe = erro.msg || erro.chave || 'erro'; }
+        else if (entrou) { resultado = 'sorteio'; detalhe = 'entrou no sorteio, sem resultado ainda'; }
+        guardarEvento({ k: 'launcherResultado', id: id, resultado: resultado, detalhe: detalhe, enviados: enviados });
+      }, Math.max(0, inicio - Date.now()) + 9000);
       return true;
     };
     const Original = window.WebSocket;
@@ -175,15 +203,16 @@ webFrame.executeJavaScript(`(() => {
               if (cab.indexOf('"t":"welcome"') >= 0) aoWelcome(JSON.parse(ev.data));
               else if (cab.indexOf('"t":"estado"') >= 0) { const m = JSON.parse(ev.data); if (m.estado) aplicarEstado(m.estado); }
               else if (cab.indexOf('"t":"market"') >= 0) aoMercado(JSON.parse(ev.data));
-              else if (cab.indexOf('"t":"batalha"') >= 0 && (ev.data.indexOf('"k":"market') >= 0 || ev.data.indexOf('"k":"mktSorteio"') >= 0)) {
-                for (const e of JSON.parse(ev.data).ev || []) {
+              else if (ev.data.indexOf('"k":"market') >= 0 || ev.data.indexOf('"k":"mktSorteio"') >= 0) {
+                const m = JSON.parse(ev.data);
+                if (m.t === 'batalha') for (const e of m.ev || []) {
                   if (e && (e.k === 'mktSorteio' || String(e.k).indexOf('market') === 0)) {
-                    guardarEvento({ k: e.k, id: e.id, fase: e.fase, ok: e.ok, perdeu: e.perdeu, msg: e.msg, descricao: e.descricao, sorteio: e.sorteio, total: e.total, qtd: e.qtd, itemId: e.itemId });
+                    guardarEvento({ k: e.k, id: e.id != null ? e.id : e.anuncioId, fase: e.fase, ok: e.ok, perdeu: e.perdeu, msg: e.msg, chave: e.chave, motivo: e.motivo, descricao: e.descricao, sorteio: e.sorteio, total: e.total, qtd: e.qtd, pedido: e.pedido, itemId: e.itemId });
                   }
                 }
-              } else if (cab.indexOf('"t":"erro"') >= 0) {
+              } else if (ev.data.slice(0, 80).indexOf('"t":"erro"') >= 0) {
                 const m = JSON.parse(ev.data);
-                guardarEvento({ k: 'erro', msg: m.msg || m.codigo || m.erro, acao: m.acao, id: m.id });
+                guardarEvento({ k: 'erro', msg: m.msg || m.codigo || m.erro, chave: m.chave, acao: m.acao, id: m.id });
               }
             } catch (err) {}
           });

@@ -197,6 +197,10 @@ function renderPanel(p) {
   zv.dataset.tip = acc.zoom ? 'Zoom manual — clique para voltar ao automático' : 'Zoom automático: ajusta o jogo ao tamanho do card';
   const name = $('.name', el);
   if (document.activeElement !== name) name.value = acc.name;
+  // O sniper comprou nesta conta: "!" até você clicar (abre o registro do sniper).
+  const al = $('.snipe-alerta', el), sa = acc.sniperAlerta;
+  al.hidden = !sa;
+  if (sa) al.dataset.tip = `Sniper comprou ${sa.item} por ${sa.moeda === 'orb' ? sa.total + ' Gemas' : fmt(sa.total) + ' moedas'} às ${new Date(sa.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} — clique para ver`;
 }
 
 function renderTotals() {
@@ -295,6 +299,8 @@ function buildPanel(i, delay = 0) {
     b.onclick = () => toggleAuto(p, a.id);
     autos.appendChild(b);
   }
+
+  $('.snipe-alerta', el).onclick = () => { delete acc.sniperAlerta; save(); renderPanel(p); abrirPainel('sniper'); };
 
   const name = $('.name', el);
   name.value = acc.name;

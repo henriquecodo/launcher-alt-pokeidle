@@ -98,6 +98,12 @@ ipcMain.handle('diag:abrir', () => { diag('diagnóstico aberto pelo usuário'); 
 // --- Dados do mercado e do sniper (arquivos próprios, fora da configuração) -----
 const DADOS = new Set(['mercado', 'sniper']);
 const dadosFile = (nome) => path.join(app.getPath('userData'), `${nome}.json`);
+// Algo pede atenção (o sniper comprou): a barra de tarefas pisca até você voltar ao launcher.
+ipcMain.on('janela:atencao', () => {
+  if (!mainWin || mainWin.isDestroyed() || mainWin.isFocused()) return;
+  mainWin.flashFrame(true);
+  mainWin.once('focus', () => { if (!mainWin.isDestroyed()) mainWin.flashFrame(false); });
+});
 ipcMain.handle('dados:ler', (_e, nome) => {
   if (!DADOS.has(nome)) return null;
   try { return JSON.parse(fs.readFileSync(dadosFile(nome), 'utf8')); } catch { return null; }

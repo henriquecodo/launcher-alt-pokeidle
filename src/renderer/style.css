@@ -345,3 +345,8 @@ table.renda { width: 100%; border-collapse: collapse; font-variant-numeric: tabu
 .g-linha-tab { cursor: pointer; }
 .g-linha-tab:hover td, .g-linha-tab.aberta td { background: var(--surface-2); }
 .g-aberto td { background: var(--surface-2); padding-top: 0; }
+
+/* Sniper comprou nesta conta */
+.snipe-alerta { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--green); color: #0b0b0c; font-weight: 800; font-size: 13px; line-height: 20px; text-align: center; box-shadow: 0 0 0 3px rgba(48, 209, 88, .25); animation: snipe-pulso 1.6s ease-in-out infinite; }
+.snipe-alerta[hidden] { display: none; }
+@keyframes snipe-pulso { 50% { box-shadow: 0 0 0 6px rgba(48, 209, 88, .08); } }

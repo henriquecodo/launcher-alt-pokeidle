@@ -94,7 +94,7 @@ async function lerConta(p, pedidos = []) {
     for (const t of ['pokemon', 'item']) { const v = mc.vitrine && mc.vitrine[t]; if (v && v.em > ${JSON.stringify(c.vit)}[t]) vit[t] = v; }
     const porItem = Object.values(mc.itemLinhas || {}).filter((x) => x.em > ${c.itemEm});
     return JSON.stringify({
-      usando, enviados, desvio: f.desvio || 0, nick: f.eu.nick || '', id: f.eu.id == null ? null : f.eu.id, balls: f.eu.balls || null, gold: f.eu.gold == null ? null : f.eu.gold,
+      usando, usandoHa: Date.now() - (f.usuarioMercadoEm || 0), enviados, desvio: f.desvio || 0, nick: f.eu.nick || '', id: f.eu.id == null ? null : f.eu.id, balls: f.eu.balls || null, gold: f.eu.gold == null ? null : f.eu.gold,
       vitrine: vit, porItem, resumo: mc.resumoEm > ${c.resumoEm} ? mc.resumo : null, resumoEm: mc.resumoEm || 0, hist: mc.histEm > ${c.histEm} ? mc.hist.slice(-400) : null, histEm: mc.histEm || 0,
       medias: mc.mediasEm > ${merc.mediasEm} ? mc.medias : null, mediasEm: mc.mediasEm || 0,
       eventos: (f.eventos || []).filter((e) => e.em > ${c.ev}),
@@ -105,7 +105,9 @@ async function lerConta(p, pedidos = []) {
   if (!bruto) return null;
   let d;
   try { d = JSON.parse(bruto); } catch { return null; }
-  p.jogo = { id: d.id, nick: d.nick, balls: d.balls, gold: d.gold, desvio: d.desvio, usando: d.usando };
+  // "Você está usando o Mercado do jogo nesta conta" vale 90 s depois do último pedido seu e VENCE SOZINHO,
+  // sem precisar de outra leitura (antes, se todas as contas ficassem marcadas, ninguém era lido de novo).
+  p.jogo = { id: d.id, nick: d.nick, balls: d.balls, gold: d.gold, desvio: d.desvio, usandoAte: Date.now() + Math.max(0, 90000 - (Number.isFinite(Number(d.usandoHa)) ? Number(d.usandoHa) : 1e9)) };
   if (d.catalogo) for (const i of d.catalogo) merc.catalogo.set(i.id, { nome: i.nome, categoria: i.categoria });
   if (d.bolas) merc.bolas = d.bolas;
   if (d.medias) { merc.medias = d.medias; merc.mediasEm = d.mediasEm; }
@@ -193,8 +195,17 @@ function resumoMercado() {
 }
 
 // ---------- ciclo da conta observadora ----------
+const emUso = (p) => (p.jogo?.usandoAte || 0) > Date.now();
+/** Por que não há conta para observar (para o painel dizer a verdade). */
+function motivoSemObservadora() {
+  const on = online().filter((p) => p.ready);
+  if (!on.length) return 'nenhuma conta online';
+  if (on.every((p) => p.state.tomada)) return 'as contas estão abertas em outro lugar';
+  if (on.every((p) => p.state.tomada || emUso(p))) return 'pausado enquanto você usa o Mercado do jogo nas contas (volta 90 s depois de fechar)';
+  return 'nenhuma conta livre para observar';
+}
 function escolherObservadora() {
-  const candidatas = online().filter((p) => p.ready && !p.state.tomada && !(p.jogo && p.jogo.usando));
+  const candidatas = online().filter((p) => p.ready && !p.state.tomada && !emUso(p));
   const boas = candidatas.filter((p) => Date.now() - (p.mercFalhaEm || 0) > 60e3); // não respondeu há pouco: tenta outra
   return (boas.length ? boas : candidatas).sort((a, b) => b.idx - a.idx)[0] || null; // de preferência uma alt (a última conta)
 }
@@ -212,7 +223,7 @@ async function cicloSniper() {
   if (!s.ligado) return;
   const p = escolherObservadora();
   merc.status.observadora = p ? nomeConta(p) : null;
-  if (!p) { merc.status.aviso = 'nenhuma conta online e livre para observar'; return; }
+  if (!p) { merc.status.aviso = motivoSemObservadora(); return; }
   const volta = merc.voltaSniper++;
   const pedidos = [];
   if (s.pokemon) {
@@ -231,8 +242,7 @@ async function cicloSniper() {
   const d = await lerConta(p, pedidos);
   if (!d) { p.mercFalhaEm = Date.now(); return; }
   merc.status.cicloEm = Date.now();
-  merc.status.aviso = d && d.usando ? 'você está usando o mercado nessa conta — pausa nela' : '';
-  if (!d) return;
+  merc.status.aviso = '';
   const vitrine = { ...d.vitrine };
   for (const x of d.porItem) vitrine['item:' + x.itemId + ':' + x.moeda] = { linhas: x.linhas.map((a) => ({ ...a, tipo: 'item', itemId: a.itemId ?? x.itemId, moeda: a.moeda ?? x.moeda })) };
   await avaliarVitrine(p, vitrine);
@@ -263,14 +273,20 @@ async function cicloMercado() {
   const acompanhar = cfg.mercadoAcompanhar !== false;
   const p = escolherObservadora();
   merc.status.observadora = p ? nomeConta(p) : null;
-  if (!p) { merc.status.aviso = 'nenhuma conta online e livre para observar'; return; }
+  if (!p) {
+    merc.status.aviso = motivoSemObservadora();
+    for (const q of online()) if (q.ready) await lerConta(q); // os resultados das compras e o "em uso" continuam chegando
+    autoBolas();
+    if (painelAberto()) repintarAuto();
+    return;
+  }
   const pedidos = [];
   const agora = Date.now();
   if ((acompanhar || s.ligado) && agora - merc.ultimoHistPedido >= HIST_CADA_MS) { pedidos.push({ t: 'market.historicoGlobal', pagina: 0, seq: -7 }); merc.ultimoHistPedido = agora; }
   if ((acompanhar || s.ligado) && agora - merc.ultimaMediaPedida >= MEDIAS_CADA_MS) { pedidos.push({ t: 'market.medias' }); merc.ultimaMediaPedida = agora; }
   const d = await lerConta(p, pedidos);
   if (!d) p.mercFalhaEm = Date.now();
-  if (!s.ligado) { merc.status.cicloEm = Date.now(); merc.status.aviso = d && d.usando ? 'você está usando o mercado nessa conta — pausa nela' : ''; }
+  if (!s.ligado) { merc.status.cicloEm = Date.now(); merc.status.aviso = ''; }
   // As outras contas: só os eventos (resultado das compras) e o estoque de pokébolas.
   for (const q of online()) if (q !== p && q.ready) await lerConta(q);
   if (merc.especiesPedir?.size) await buscarNomesEspecies(p);
@@ -408,7 +424,7 @@ function oportunidade(a, av) {
   const libera = Number(a.compravelEm || 0);
   const desvio = compradoras[0].jogo?.desvio || 0;
   const liberaLocal = libera + desvio;
-  merc.pendentes.set(Number(a.id), { contas: compradoras.map((q) => q.idx), em: Date.now(), ...base });
+  merc.pendentes.set(Number(a.id), { contas: compradoras.map((q) => q.idx), em: Date.now(), pediram: new Set(), falharam: new Set(), resultados: new Map(), ...base });
   const msg = { t: 'market.comprar', id: Number(a.id), qtd, preco: Number(a.preco), moeda: a.moeda, sorteioUi: 1 };
   compradoras.forEach((q, i) => {
     js(q, `(() => { const f = ${SYM_JS}; return !!(f && f.agendarCompra && f.agendarCompra(${JSON.stringify(msg)}, ${libera}, ${120 + i * 250})); })()`)
@@ -419,31 +435,69 @@ function oportunidade(a, av) {
 
 // Resultado: "marketComprado" (comprou), "mktSorteio" fase "fim" (ok = ganhou o sorteio; perdeu = outro levou),
 // e erros do servidor logo depois de um pedido (preço mudou, sem saldo, conta pede código, KYC...).
+const eventosVistos = new Set();
+const RESULTADO_TXT = { perdeu: 'perdeu', recusado: 'o jogo recusou', semResposta: 'o jogo não respondeu', naoEnviou: 'não deu para enviar', sorteio: 'entrou no sorteio, sem resultado', cancelado: 'parou (outra conta já comprou)' };
+
 function aoEventos(p, eventos) {
   for (const e of eventos) {
-    const pend = e.id != null ? merc.pendentes.get(Number(e.id)) : [...merc.pendentes.values()].find((x) => x.contas.includes(p.idx) && Date.now() - x.em < 30e3);
+    const chave = p.idx + ':' + (e.seq ?? e.em + e.k);
+    if (eventosVistos.has(chave)) continue; // duas leituras ao mesmo tempo não repetem o registro
+    eventosVistos.add(chave);
+    if (e.k !== 'launcherPedido' && e.k !== 'launcherResultado') continue; // o resultado vem resumido pela página
+    const pend = merc.pendentes.get(Number(e.id));
     if (!pend || !pend.contas.includes(p.idx)) continue;
-    const base = { conta: nomeConta(p), id: pend.id, item: pend.item, preco: pend.preco, qtd: pend.qtd, moeda: pend.moeda, ref: pend.ref };
     if (e.k === 'launcherPedido') {
-      registrar({ tipo: e.ok ? 'tentou' : 'erro', ...base, texto: e.ok ? `pedido de compra enviado (tentativa ${e.tentativa})` : 'não deu para enviar (conexão ou freio de envio)' });
+      (e.ok ? pend.pediram : pend.falharam).add(p.idx);
+      if (!pend.timerPedido) pend.timerPedido = setTimeout(() => registrarPedido(pend), 2500);
       continue;
     }
-    if (e.k === 'marketComprado' || e.k === 'marketCompradoLote' || (e.k === 'mktSorteio' && e.fase === 'fim' && e.ok)) {
-      if (pend.ganhou) continue;
-      pend.ganhou = true;
-      const lucro = pend.ref ? pend.ref * pend.qtd - pend.preco * pend.qtd : null;
-      registrar({ tipo: 'ganhou', ...base, texto: `COMPROU por ${precoTxt(pend.preco * pend.qtd, pend.moeda)}${lucro > 0 ? ` (referência ${precoTxt(pend.ref * pend.qtd, pend.moeda)})` : ''}` });
+    pend.resultados.set(p.idx, e);
+    if (e.resultado === 'comprou' && !pend.ganhou) {
+      pend.ganhou = p.idx;
+      const lucro = pend.ref ? (pend.ref - pend.preco) * pend.qtd : null;
+      registrar({ tipo: 'ganhou', conta: nomeConta(p), id: pend.id, item: pend.item, preco: pend.preco, qtd: pend.qtd, moeda: pend.moeda, ref: pend.ref,
+        texto: `COMPROU por ${precoTxt(pend.preco * pend.qtd, pend.moeda)}${lucro > 0 ? ` (referência ${precoTxt(pend.ref * pend.qtd, pend.moeda)})` : ''}${pend.contas.length > 1 ? ' — as outras contas param aqui' : ''}` });
       toast(`Sniper: ${nomeConta(p)} comprou ${pend.item}!`);
       diag(`sniper: ${nomeConta(p)} comprou ${pend.item} por ${pend.preco} ${pend.moeda}`);
-    } else if (e.k === 'mktSorteio' && e.fase === 'fim') {
-      registrar({ tipo: 'perdeu', ...base, texto: e.perdeu ? 'outro jogador levou no sorteio' : `não passou: ${e.msg || 'recusado'}` });
-    } else if (e.k === 'mktSorteio' && e.fase === 'entrou') {
-      registrar({ tipo: 'sorteio', ...base, texto: 'entrou no sorteio' });
-    } else if (e.k === 'erro') {
-      registrar({ tipo: 'erro', ...base, texto: `servidor recusou: ${e.msg || 'erro'}` });
+      alertarCompra(p, pend);
+      for (const q of online()) if (q !== p && pend.contas.includes(q.idx)) js(q, `(() => { const f = ${SYM_JS}; return !!(f && f.cancelarCompra && f.cancelarCompra(${Number(pend.id)})); })()`);
     }
+    if (pend.resultados.size >= pend.contas.length) fecharPendente(pend);
+    else if (!pend.timerFim) pend.timerFim = setTimeout(() => fecharPendente(pend), 30e3);
   }
   for (const [id, x] of merc.pendentes) if (Date.now() - x.em > 10 * 60e3) merc.pendentes.delete(id);
+  if (eventosVistos.size > 5000) eventosVistos.clear();
+}
+
+/** Uma linha só: quem pediu (e quem não conseguiu enviar). */
+function registrarPedido(pend) {
+  const nomes = (set) => [...set].map((i) => cfg.accounts[i].name).join(', ');
+  const base = { id: pend.id, item: pend.item, preco: pend.preco, qtd: pend.qtd, moeda: pend.moeda, ref: pend.ref };
+  registrar({ tipo: 'tentou', ...base, texto: `pedido enviado por ${pend.pediram.size} conta${pend.pediram.size === 1 ? '' : 's'}${pend.pediram.size ? `: ${nomes(pend.pediram)}` : ''}${pend.falharam.size && ![...pend.falharam].every((i) => pend.pediram.has(i)) ? ` · não enviou: ${nomes([...pend.falharam].filter((i) => !pend.pediram.has(i)))}` : ''}` });
+}
+
+/** Uma linha só de resultado quando ninguém comprou (quem comprou já tem a dele). */
+function fecharPendente(pend) {
+  if (pend.fechado) return;
+  pend.fechado = true;
+  clearTimeout(pend.timerFim);
+  if (pend.ganhou != null) return;
+  const rs = [...pend.resultados.values()];
+  const base = { id: pend.id, item: pend.item, preco: pend.preco, qtd: pend.qtd, moeda: pend.moeda, ref: pend.ref };
+  if (!rs.length) { registrar({ tipo: 'perdeu', ...base, texto: 'sem resultado das contas (recarregaram?)' }); return; }
+  const porTipo = new Map();
+  for (const r of rs) porTipo.set(r.resultado + '|' + (r.detalhe || ''), r);
+  const partes = [...porTipo.values()].map((r) => `${RESULTADO_TXT[r.resultado] || r.resultado}${r.detalhe && r.resultado !== 'naoEnviou' ? `: ${r.detalhe}` : ''}`);
+  registrar({ tipo: 'perdeu', ...base, texto: `ninguém comprou — ${partes.join(' · ')}` });
+}
+
+/** Comprou: "!" no card da conta (fica até você clicar) e a barra de tarefas pisca se o launcher não estiver na frente. */
+function alertarCompra(p, pend) {
+  const acc = cfg.accounts[p.idx];
+  acc.sniperAlerta = { item: pend.item, total: pend.preco * pend.qtd, moeda: pend.moeda, em: Date.now() };
+  save();
+  renderPanel(p);
+  try { window.launcher.atencao(); } catch {}
 }
 
 // ---------- pokébolas automáticas ----------
@@ -724,15 +778,15 @@ let timerCiclo = null, timerSniper = null, ramTotalMb = 0, sniperRodando = 0, me
 function saude() {
   const s = sniperCfg(), agora = Date.now();
   const desde = (t) => { const x = Math.round((agora - t) / 1000); return x < 90 ? `${x} s` : `${Math.round(x / 60)} min`; };
-  const semConta = !online().some((p) => p.ready && !p.state.tomada);
+  const semConta = !escolherObservadora() ? motivoSemObservadora() : '';
   const out = [];
   if (cfg.mercadoAcompanhar !== false || s.ligado) {
     const t = merc.status.radarEm || 0, ok = t && agora - t < 3 * 60e3;
-    out.push({ nome: 'Radar', ok, txt: ok ? `lendo as vendas · última leitura há ${desde(t)}` : semConta ? 'parado: nenhuma conta online' : t ? `sem leitura há ${desde(t)}` : 'começando…' });
+    out.push({ nome: 'Radar', ok, txt: ok ? `lendo as vendas · última leitura há ${desde(t)}` : semConta ? `parado: ${semConta}` : t ? `sem leitura há ${desde(t)}` : 'começando…' });
   }
   if (s.ligado) {
     const t = merc.status.cicloEm || 0, ok = t && agora - t < Math.max(30e3, 4 * s.intervaloS * 1000);
-    out.push({ nome: 'Sniper', ok, txt: ok ? `buscando a cada ${Math.max(SNIPER_MIN_S, s.intervaloS)} s · última busca há ${desde(t)}` : semConta ? 'parado: nenhuma conta online' : t ? `sem busca há ${desde(t)}` : 'começando…' });
+    out.push({ nome: 'Sniper', ok, txt: ok ? `buscando a cada ${Math.max(SNIPER_MIN_S, s.intervaloS)} s · última busca há ${desde(t)}` : semConta ? `parado: ${semConta}` : t ? `sem busca há ${desde(t)}` : 'começando…' });
   }
   return out;
 }

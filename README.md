@@ -335,7 +335,7 @@ Seguindo o [checklist de segurança do Electron](https://www.electronjs.org/docs
 - Todo `<webview>` é validado pelo processo principal (`will-attach-webview`): só é criado se for o jogo (`https://pokeidle.io`, em uma das 4 partições de conta), sempre com o preload do launcher, e fica travado no Pokéidle.
 - A interface do launcher não navega nem abre janelas; uma **Content-Security-Policy** restritiva (`default-src 'none'`) bloqueia scripts e conteúdos externos.
 - Permissões sensíveis (câmera, microfone, localização, notificações etc.) são **negadas**; só tela cheia e cópia para a área de transferência são permitidas.
-- A ponte entre interface e sistema expõe só **13 canais IPC**: carregar/salvar configuração, abrir link https no navegador, ler uso de memória, ler preferências do jogo, ler o código do motor "Onde caçar?" (um arquivo do próprio launcher), ligar/desligar o "não deixar o PC dormir", escrever/abrir o diagnóstico, ler/gravar os dados do mercado e do sniper (dois arquivos com nome fixo) e abrir/alimentar/controlar o relatório flutuante.
+- A ponte entre interface e sistema expõe só **14 canais IPC**: carregar/salvar configuração, abrir link https no navegador, ler uso de memória, ler preferências do jogo, ler o código do motor "Onde caçar?" (um arquivo do próprio launcher), ligar/desligar o "não deixar o PC dormir", escrever/abrir o diagnóstico, ler/gravar os dados do mercado e do sniper (dois arquivos com nome fixo) abrir/alimentar/controlar o relatório flutuante e piscar a barra de tarefas quando o sniper compra.
 - O relatório flutuante é uma janela à parte, com sandbox, sem acesso ao jogo: só recebe os números que a interface manda.
 - Apenas uma instância do launcher roda por vez.
 
@@ -396,7 +396,7 @@ flowchart LR
   end
   GAME(["🌐 pokeidle.io"])
 
-  UI <-- "IPC (13 canais)" --> MAIN
+  UI <-- "IPC (14 canais)" --> MAIN
   MAIN --- CFG
   UI -- "webview" --> CARDS
   CARDS -- "estado: XP, nick, automações, cena" --> UI

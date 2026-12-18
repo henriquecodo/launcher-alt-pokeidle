@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('launcher', {
   diag: (linha) => ipcRenderer.invoke('diag:log', linha),
   diagAbrir: () => ipcRenderer.invoke('diag:abrir'),
   // Dados do mercado e do sniper (arquivos próprios: só 'mercado' e 'sniper').
+  atencao: () => ipcRenderer.send('janela:atencao'),
   dadosLer: (nome) => ipcRenderer.invoke('dados:ler', nome),
   dadosSalvar: (nome, dados) => ipcRenderer.invoke('dados:salvar', nome, dados),
   // Relatório flutuante: abre/fecha, recebe os números e avisa quando é fechado.
