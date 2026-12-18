@@ -288,7 +288,7 @@ Só estes elementos, a cada 2 segundos ([`src/preload/game-preload.js`](src/prel
 
 | Elemento | Usado para |
 |---|---|
-| `#tr-xp-txt` (XP do treinador) | Calcular XP/h e XP da sessão |
+| `#tr-xp-txt` (barra de XP do treinador) e o XP do nível que o servidor manda (`xp`, `xpNivel`, `xpProximo`) | Calcular XP/h e XP da sessão (desde a v1.563 a barra mostra só a porcentagem) |
 | `#tr-nick`, `#tr-level` | Mostrar nick e nível no card |
 | `#tr-gold` | Exibir ouro |
 | `#auto-ball-captura`, `#auto-ball-sem-parar`, `#auto-revive`, `#auto-potion`, `#auto-voltar-hunt` | Saber se cada automação está ligada |

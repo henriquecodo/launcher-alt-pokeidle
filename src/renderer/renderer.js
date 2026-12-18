@@ -599,7 +599,10 @@ function bindToolbar() {
 }
 
 // ---------- Início ----------
-(async function init() {
+// Só depois que TODOS os scripts da página carregaram (onde-cacar.js e mercado.js vêm depois deste):
+// sem isso, a resposta rápida do loadCfg podia chegar antes do mercado.js e a inicialização parava no meio.
+const quandoPronto = (fn) => (document.readyState === 'loading' ? addEventListener('DOMContentLoaded', fn, { once: true }) : fn());
+quandoPronto(async function init() {
   const saved = (await window.launcher.loadCfg()) || {};
   cfg = { count: MAX, layout: 'auto', ramLimit: 2000, forceOtim: true, forceNight: true, autoRefreshH: 6, ...saved };
   delete cfg.huntScope; // extensão /hunt saiu na 1.2
@@ -618,6 +621,6 @@ function bindToolbar() {
   setTimeout(pollMemory, 6000);
   setInterval(healthCheck, 20000);
   window.launcher.onPower(onPower);
-  iniciarMercado();
   $('#diag-abrir').onclick = (e) => { e.preventDefault(); window.launcher.diagAbrir(); };
-})();
+  try { iniciarMercado(); } catch (e) { window.launcher.diag('mercado não iniciou: ' + (e && e.message)); }
+});

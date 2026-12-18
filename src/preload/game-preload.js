@@ -31,7 +31,7 @@ webFrame.executeJavaScript(`(() => {
     const SYM = Symbol.for('launcher.jogo');
     const fonte = { welcome: null, eu: null, pokemons: new Map() };
     Object.defineProperty(window, SYM, { value: fonte });
-    const CAMPOS_EU = ['nick', 'level', 'activeId', 'huntSlug', 'outlandTier', 'loja', 'guildBonusPct', 'diaSazonal', 'evento', 'balls', 'gold', 'id'];
+    const CAMPOS_EU = ['nick', 'level', 'activeId', 'huntSlug', 'outlandTier', 'loja', 'guildBonusPct', 'diaSazonal', 'evento', 'balls', 'gold', 'id', 'xp', 'xpNivel', 'xpProximo'];
     fonte.desvio = 0; // relógio: agora do servidor = Date.now() - desvio
     const pk = (p) => ({ id: p.id, speciesId: p.speciesId, nome: p.nome, level: p.level, stats: p.stats, ivs: p.ivs, tipos: p.tipos });
     const marcar = () => {
@@ -39,6 +39,9 @@ webFrame.executeJavaScript(`(() => {
       if (!h || !fonte.eu) return;
       h.dataset.lHunt = fonte.eu.huntSlug || '';
       h.dataset.lNick = fonte.eu.nick || '';
+      // XP do nível em números (a barra do jogo, desde a v1.563, mostra só a porcentagem): "dentro/faixa"
+      const e = fonte.eu;
+      if (e.xp != null && e.xpProximo != null) h.dataset.lXp = Math.max(0, (+e.xp || 0) - (+e.xpNivel || 0)) + '/' + Math.max(1, (+e.xpProximo || 0) - (+e.xpNivel || 0));
     };
     function aplicarEstado(e) {
       if (e.cheio || !fonte.eu) { fonte.eu = {}; fonte.pokemons = new Map(); }
@@ -359,7 +362,7 @@ function snapshot() {
   if (loginVisible && captchaFailed(login)) recover();
   return {
     loggedIn,
-    xpText: txt('tr-xp-txt'),
+    xpText: document.documentElement.dataset.lXp || txt('tr-xp-txt'), // números do servidor; o texto da barra é só o reserva
     nick: txt('tr-nick'),
     level: txt('tr-level'),
     gold: txt('tr-gold'),

@@ -4,6 +4,12 @@ Todas as mudanças relevantes deste projeto ficam registradas aqui.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue o [SemVer](https://semver.org/lang/pt-BR/).
 As versões 0.x foram as etapas de desenvolvimento antes do lançamento público, todas em 2026-10-06.
 
+## [1.5.4] — 2026-12-17 · Hotfix: botão Mercado e XP/h
+
+### Corrigido
+- **Botão "Mercado" não abria** (e o resto do Mercado, Sniper e Pokébolas não iniciava): a inicialização da interface podia rodar antes de o `mercado.js` terminar de carregar e parava no meio. Agora ela espera todos os scripts da página, e uma falha no Mercado nunca derruba o resto.
+- **XP/h e "nesta sessão" sem número:** desde a v1.563 o jogo mostra a barra de XP só em porcentagem. O launcher passa a ler o XP do nível pelos números que o servidor manda (`xp`, `xpNivel`, `xpProximo`), sem depender do texto da tela; o texto da barra fica só como reserva.
+
 ## [1.5.3] — 2026-12-17 · Radar e Sniper sempre de pé, com gráficos
 
 ### Adicionado
